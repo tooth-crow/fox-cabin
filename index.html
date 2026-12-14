@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>Fox Cabin</title>
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="stage">
+    <canvas id="room" width="120" height="90"></canvas>
+    <div id="menu" hidden>
+      <button id="mPin">置顶</button>
+      <button id="mAuto">自启</button>
+      <button id="mUpdate">更新</button>
+      <button id="mLog">记录</button>
+      <button id="mQuit">退出</button>
+    </div>
+    <div id="note" hidden></div>
+    <div id="log" hidden>
+      <div id="logList"></div>
+      <div id="logBar">
+        <button id="logPrev">上一页</button>
+        <button id="logNext">下一页</button>
+        <button id="logCopy">复制</button>
+        <button id="logClear">清空</button>
+        <button id="logClose">收起</button>
+      </div>
+    </div>
+  </div>
+  <script src="src/core.js"></script>
+  <script src="src/sky.js"></script>
+  <script src="src/room.js"></script>
+  <script src="src/render.js"></script>
+  <script src="src/props.js"></script>
+  <script src="src/cookie.js"></script>
+  <script src="src/food.js"></script>
+  <script src="src/gifts.js"></script>
+  <script src="src/fox.js"></script>
+  <script src="src/fox_acts.js"></script>
+  <script src="src/fox_life.js"></script>
+  <script src="src/fox_interact.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>

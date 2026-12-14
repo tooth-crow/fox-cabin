@@ -1,0 +1,56 @@
+name: Build and Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-win:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./package.json').version")
+          TAG="v${VER}"
+          cat <<'EOF' > release-notes.md
+          下载下面的 FoxCabin-Setup.exe，双击等它装好就行啦。现在只有windows版的。
+
+          如果弹出蓝色的windows提示，点更多信息，再点仍要运行就好。
+          EOF
+
+          for rid in $(gh api "repos/${GITHUB_REPOSITORY}/releases" --jq ".[] | select(.tag_name == \"${TAG}\") | .id"); do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${rid}"
+          done
+
+          gh release create "${TAG}" \
+            dist/FoxCabin-Setup.exe \
+            dist/FoxCabin-Setup.exe.blockmap \
+            dist/latest.yml \
+            --title "Fox Cabin ${TAG}" \
+            --notes-file release-notes.md
