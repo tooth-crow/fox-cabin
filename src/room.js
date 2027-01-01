@@ -1,16 +1,22 @@
-// 屋里白天晚上的样子和窗帘
 (() => {
   const CLICK_FADE = 0.25;
   const MUSH_FADE = 0.40;
+  const THEME_FADE = 0.42;
+  const CAB_FADE_SEC = 0.22;
+  const DATE_CHECK_SEC = 30;
   const MASK_X = 3, MASK_Y = 3;
 
-  // 哪里能点，东西能走到哪
+  // 区域
   const TREE = { x0: 86, x1: 116, y0: 8, y1: 56 };
+  const BOOKSHELF = { x0: 81, x1: 118, y0: 11, y1: 62 };
   const CURTAIN = { x0: 4, x1: 46, y0: 4, y1: 48 };
   const GH = { x0: 54, x1: 67, y0: 32, y1: 44 };
+  const LAMP = { x0: 55, x1: 66, y0: 32, y1: 43 };
   const MUSH_R = { x0: 33, x1: 43, y0: 74, y1: 82 };
   const MUSH_L = { x0: 6, x1: 14, y0: 76, y1: 82 };
+  const TENT = { x0: 8, x1: 39, y0: 52, y1: 81 };
   const STUMP_SCARF = { x0: 15, x1: 31, y0: 76, y1: 83 };
+  const CABINET = { x0: 52, x1: 79, y0: 46, y1: 60 };
   const GLASS = { x0: 10, y0: 10, x1: 40, y1: 40 };
 
   const BOUNDS = {
@@ -18,8 +24,10 @@
     stumpX: 43,
     floorMin: 70, floorStump: 82, floorDef: 80, floorMax: 84,
     shelf: { x0: 54, x1: 78, top: 19 },
+    bookshelfTop: { x0: 81, x1: 119, top: 11 },
     winSill: { x0: 11, x1: 38, top: 42 },
     cabinet: { x0: 52, x1: 79, top: 44 },
+    cabSlot: { x0: 54, x1: 65, y0: 48, y1: 58, top: 58, xMin: 55, xMax: 56 },
     stumpTop: { x0: 13, x1: 33, top: 61 },
     rug: { x0: 45, x1: 83, y: 80 },
   };
@@ -52,7 +60,13 @@
   }
 
   const inside = (r, x, y) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
-  const imgName = (time, st) => `room_${time}_${st.treeOn ? 'on' : 'off'}_${st.curt}_${st.mushBright ? 'bright' : 'dim'}`;
+  const autoTheme = (d = new Date()) => {
+    const m = d.getMonth() + 1, day = d.getDate();
+    return (m === 12 || (m === 1 && day <= 6)) ? 'xmas' : 'home';
+  };
+  const imgName = (time, st) => (st.theme === 'home'
+    ? `home_${time}_${st.treeOn ? 'on' : 'off'}_${st.curt}_${st.mushBright ? 'bright' : 'dim'}_${st.ghOn ? 'lamp' : 'dark'}`
+    : `room_${time}_${st.treeOn ? 'on' : 'off'}_${st.curt}_${st.mushBright ? 'bright' : 'dim'}`);
   const moveToward = (cur, target, step) => (cur < target ? Math.min(target, cur + step) : Math.max(target, cur - step));
 
   function curtainOpenW(y) {
@@ -67,10 +81,15 @@
 
   const store = Nest.store('hollow.room');
   const saved = store.load() || {};
+  const urlTheme = new URLSearchParams(location.search).get('theme');
   const initTree = saved.treeOn !== false;
   const initCurt = saved.curt === 'closed' ? 'closed' : 'open';
   const initMush = saved.mushBright !== false;
   const initGh = saved.ghOn !== false;
+  const initAuto = saved.auto !== false;
+  const initTheme = (urlTheme === 'home' || urlTheme === 'xmas')
+    ? urlTheme
+    : (initAuto ? autoTheme() : (saved.theme === 'xmas' ? 'xmas' : 'home'));
 
   const room = {
     time: 'night',
@@ -84,10 +103,23 @@
     curt: initCurt,
     mushBright: initMush,
     ghOn: initGh,
-    SPOT, BOUNDS, GLASS, GH, isExposedGlass,
+    auto: initAuto,
+    theme: initTheme,
+    cabinet: false,
+    cabFade: 0,
+    SPOT, BOUNDS, GLASS, GH, CABINET, isExposedGlass, autoTheme,
   };
-  const save = () => store.save({ treeOn: room.treeOn, curt: room.curt, mushBright: room.mushBright, ghOn: room.ghOn });
+  const save = () => store.save({
+    treeOn: room.treeOn,
+    curt: room.curt,
+    mushBright: room.mushBright,
+    ghOn: room.ghOn,
+    auto: room.auto,
+    theme: room.theme,
+  });
 
+  room.isHome = () => room.theme === 'home';
+  room.isXmas = () => room.theme !== 'home';
   room.night = () => room.time === 'night';
   room.daylight = () => room.time !== 'night';
   room.darkness = () => {
@@ -109,13 +141,17 @@
     return { cv, ctx: c };
   }
 
-  // 先把底图和窗台画好存着
+  // 缓存层
   const prevBuf = makeLayer();
   const nextBuf = makeLayer();
   const closedBuf = makeLayer();
   const sillBuf = makeLayer();
   let hasPrev = false;
   let prevOpen = initCurt === 'open' ? 1 : 0;
+  let prevTree = initTree ? 1 : 0;
+  let prevMush = initMush ? 1 : 0;
+  let prevGh = initGh ? 1 : 0;
+  let dateCheckT = 0;
 
   function drawBase(ctx, st) {
     const { a, b, k } = room.blend;
@@ -125,34 +161,96 @@
       ctx.drawImage(Nest.img[imgName(b, st)], 0, 0);
       ctx.globalAlpha = 1;
     }
-    if (st.curt === 'open' && Nest.sky) Nest.sky.draw(ctx, Nest.minutes() / 60, Nest.clock);
+    if (st.curt === 'open' && Nest.sky) Nest.sky.draw(ctx, Nest.minutes() / 60, Nest.clock, st.theme);
   }
 
   function snapshot(before) {
-    const beforeOpen = before.curt === 'open' ? 1 : 0;
-    if (!Nest.img[imgName(room.blend.a, before)]) { hasPrev = false; prevOpen = beforeOpen; return; }
+    const curOpen = room.openK;
+    const curTree = room.treeK;
+    const curMush = room.mushK;
+    const curGh = room.ghK;
+    if (!Nest.img[imgName(room.blend.a, before)]) {
+      hasPrev = false;
+      prevOpen = curOpen;
+      prevTree = curTree;
+      prevMush = curMush;
+      prevGh = curGh;
+      return;
+    }
     if (room.fade < 1 && hasPrev) {
       drawBase(nextBuf.ctx, before);
       prevBuf.ctx.globalAlpha = room.fade;
       prevBuf.ctx.drawImage(nextBuf.cv, 0, 0);
       prevBuf.ctx.globalAlpha = 1;
-      prevOpen += (beforeOpen - prevOpen) * room.fade;
     } else {
       drawBase(prevBuf.ctx, before);
-      prevOpen = beforeOpen;
     }
+    prevOpen = curOpen;
+    prevTree = curTree;
+    prevMush = curMush;
+    prevGh = curGh;
     hasPrev = true;
   }
 
   function change(apply, dur) {
-    const before = { treeOn: room.treeOn, curt: room.curt, mushBright: room.mushBright };
+    const before = {
+      theme: room.theme,
+      treeOn: room.treeOn,
+      curt: room.curt,
+      mushBright: room.mushBright,
+      ghOn: room.ghOn,
+    };
     apply();
-    if (before.treeOn === room.treeOn && before.curt === room.curt && before.mushBright === room.mushBright) return;
+    if (
+      before.theme === room.theme
+      && before.treeOn === room.treeOn
+      && before.curt === room.curt
+      && before.mushBright === room.mushBright
+      && before.ghOn === room.ghOn
+    ) return;
     const rem = room.fade < 1 ? (1 - room.fade) * room.fadeDur : 0;
     snapshot(before);
     room.fade = 0;
     room.fadeDur = Math.max(dur, rem);
   }
+
+  room.setTheme = (theme, opts = null) => {
+    const next = theme === 'xmas' ? 'xmas' : 'home';
+    const instant = !!(opts && opts.instant);
+    const keepAuto = !!(opts && opts.keepAuto);
+    const nextAuto = keepAuto ? room.auto : false;
+    const changed = next !== room.theme || nextAuto !== room.auto;
+    if (!changed) return;
+    if (instant) {
+      room.auto = nextAuto;
+      room.theme = next;
+      room.fade = 1;
+      hasPrev = false;
+    } else {
+      change(() => {
+        room.auto = nextAuto;
+        room.theme = next;
+      }, THEME_FADE);
+    }
+    if (!opts || opts.save !== false) save();
+    Nest.emit('roomTheme', room.theme, room.auto, { auto: keepAuto, instant });
+  };
+
+  room.setAuto = (on) => {
+    const nextAuto = !!on;
+    const nextTheme = nextAuto ? autoTheme() : room.theme;
+    if (nextAuto === room.auto && nextTheme === room.theme) return;
+    if (nextTheme === room.theme) {
+      room.auto = nextAuto;
+    } else {
+      change(() => {
+        room.auto = nextAuto;
+        room.theme = nextTheme;
+      }, THEME_FADE);
+    }
+    save();
+    Nest.emit('roomTheme', room.theme, room.auto, { auto: false, instant: false });
+  };
 
   room.setMush = (bright) => {
     if (bright === room.mushBright) return;
@@ -177,27 +275,76 @@
 
   room.setGh = (on) => {
     if (on === room.ghOn) return;
-    room.ghOn = on;
+    if (room.isHome()) {
+      change(() => { room.ghOn = on; }, CLICK_FADE);
+    } else {
+      room.ghOn = on;
+    }
     save();
     Nest.emit('gingerbread', on);
   };
+
+  room.setCabinet = (open, instant = false) => {
+    room.cabinet = !!open;
+    if (instant) room.cabFade = room.cabinet ? 1 : 0;
+  };
+  room.onHotspot = (x, y) => inside(CABINET, x, y) || (room.isHome() && Nest.notes.hit(x, y) >= 0);
 
   room.update = (dt) => {
     room.blend = skyBlend(Nest.minutes() / 60);
     room.time = room.blend.k < 0.5 ? room.blend.a : room.blend.b;
     if (room.fade < 1) room.fade = Math.min(1, room.fade + dt / room.fadeDur);
-    if (room.fade >= 1) hasPrev = false;
+    const fading = room.fade < 1 && hasPrev;
+    const f = fading ? room.fade : 1;
+    if (!fading) hasPrev = false;
 
-    room.treeK = moveToward(room.treeK, room.treeOn ? 1 : 0, dt / CLICK_FADE);
-    room.openK = moveToward(room.openK, room.curt === 'open' ? 1 : 0, dt / CLICK_FADE);
-    room.mushK = moveToward(room.mushK, room.mushBright ? 1 : 0, dt / MUSH_FADE);
-    room.ghK = moveToward(room.ghK, room.ghOn ? 1 : 0, dt / CLICK_FADE);
+    if (room.auto && !urlTheme) {
+      dateCheckT += dt;
+      if (dateCheckT >= DATE_CHECK_SEC) {
+        dateCheckT = 0;
+        const target = autoTheme();
+        if (target !== room.theme) room.setTheme(target, { keepAuto: true, save: false });
+      }
+    }
+
+    const targetTree = room.treeOn ? 1 : 0;
+    const targetOpen = room.curt === 'open' ? 1 : 0;
+    const targetMush = room.mushBright ? 1 : 0;
+    const targetGh = room.ghOn ? 1 : 0;
+    room.treeK = fading ? prevTree + (targetTree - prevTree) * f : targetTree;
+    room.openK = fading ? prevOpen + (targetOpen - prevOpen) * f : targetOpen;
+    room.mushK = fading ? prevMush + (targetMush - prevMush) * f : targetMush;
+    room.ghK = room.isHome()
+      ? (fading ? prevGh + (targetGh - prevGh) * f : targetGh)
+      : moveToward(room.ghK, targetGh, dt / CLICK_FADE);
+    room.cabFade = moveToward(room.cabFade, room.cabinet ? 1 : 0, dt / CAB_FADE_SEC);
   };
 
   room.click = (x, y) => {
+    if (room.isHome()) {
+      if (Nest.notes.click(x, y)) return true;
+      if (inside(BOOKSHELF, x, y)) { room.setTree(!room.treeOn); return true; }
+      if (inside(CURTAIN, x, y)) { room.setCurtain(room.curt === 'open' ? 'closed' : 'open'); return true; }
+      if (inside(LAMP, x, y)) { room.setGh(!room.ghOn); return true; }
+      if (inside(CABINET, x, y)) {
+        room.setCabinet(!room.cabinet);
+        Nest.onCabinetToggle(room.cabinet);
+        Nest.cabinetShow.onToggle(room.cabinet);
+        return true;
+      }
+      if (inside(STUMP_SCARF, x, y)) { Nest.scarf.cycleStump(); return true; }
+      if (inside(TENT, x, y)) { room.setMush(!room.mushBright); return true; }
+      return false;
+    }
     if (inside(TREE, x, y)) { room.setTree(!room.treeOn); return true; }
     if (inside(CURTAIN, x, y)) { room.setCurtain(room.curt === 'open' ? 'closed' : 'open'); return true; }
     if (inside(GH, x, y)) { room.setGh(!room.ghOn); return true; }
+    if (inside(CABINET, x, y)) {
+      room.setCabinet(!room.cabinet);
+      Nest.onCabinetToggle(room.cabinet);
+      Nest.cabinetShow.onToggle(room.cabinet);
+      return true;
+    }
     if (inside(MUSH_R, x, y) || inside(MUSH_L, x, y)) { room.setMush(!room.mushBright); return true; }
     if (inside(STUMP_SCARF, x, y)) { Nest.scarf.cycleStump(); return true; }
     return false;
@@ -215,21 +362,30 @@
       drawBase(ctx, room);
     }
 
-    // 树洞里的围巾
-    const sk = Nest.scarf;
-    if (sk) {
-      const sy = sk.POS.y - (sk.hop > 0.04 ? 1 : 0);
-      Nest.light.draw(ctx, Nest.img[`stump_scarf_${sk.stump}`], sk.POS.x, sy, 1);
+    const cabFade = Math.max(room.cabFade, Nest.mealShow ? Nest.mealShow.cabDoorFade() : 0);
+    if (cabFade > 0.01) {
+      Nest.light.draw(ctx, Nest.img[room.isHome() ? 'cab_open_home' : 'cab_open'], 54, 48, 1, cabFade);
     }
 
-    // 姜饼屋窗户里的暖光
+    // 围巾
+    const sk = Nest.scarf;
+    const sy = sk.POS.y - (sk.hop > 0.04 ? 1 : 0);
+    Nest.light.draw(ctx, Nest.img[`stump_scarf_${sk.stump}`], sk.POS.x, sy, 1);
+
+    // 便签
+    if (room.isHome()) {
+      Nest.notes.draw(ctx);
+      return;
+    }
+
+    // 姜饼屋窗光
     if (room.ghK > 0.01) {
       ctx.globalAlpha = room.ghK * (0.65 + 0.35 * room.darkness());
       ctx.drawImage(Nest.img.gh_lit, 58, 39);
       ctx.globalAlpha = 1;
     }
 
-    // 圣诞树的彩灯和顶上的星星
+    // 圣诞树灯
     if (room.treeK > 0) {
       const ph = (Nest.clock * 0.85) % 3;
       const i0 = Math.floor(ph);
@@ -247,15 +403,9 @@
     }
   };
 
-  function openVis() {
-    const target = room.curt === 'open' ? 1 : 0;
-    if (room.fade < 1 && hasPrev) return prevOpen + (target - prevOpen) * room.fade;
-    return target;
-  }
-
-  // 窗台上的东西和窗台叠好
+  // 窗帘遮罩
   room.drawBehindCurtain = (ctx, drawFn) => {
-    const vis = openVis();
+    const vis = room.openK;
     if (vis <= 0.005) return;
     const sctx = sillBuf.ctx;
     sctx.globalCompositeOperation = 'source-over';
@@ -263,10 +413,16 @@
     sctx.clearRect(0, 0, 120, 90);
     drawFn(sctx);
     sctx.globalCompositeOperation = 'destination-out';
-    sctx.drawImage(Nest.img.curtain_open_mask, MASK_X, MASK_Y);
+    sctx.drawImage(Nest.img[room.isHome() ? 'home_curtain_mask' : 'curtain_open_mask'], MASK_X, MASK_Y);
     const closedAlpha = 1 - vis;
     if (closedAlpha > 0.005) {
-      drawBase(closedBuf.ctx, { treeOn: room.treeOn, curt: 'closed', mushBright: room.mushBright });
+      drawBase(closedBuf.ctx, {
+        theme: room.theme,
+        treeOn: room.treeOn,
+        curt: 'closed',
+        mushBright: room.mushBright,
+        ghOn: room.ghOn,
+      });
       sctx.globalCompositeOperation = 'source-atop';
       sctx.globalAlpha = closedAlpha;
       sctx.drawImage(closedBuf.cv, 0, 0);
@@ -276,9 +432,18 @@
     ctx.drawImage(sillBuf.cv, 0, 0);
   };
 
-  // 最上面盖一层暖暖的光
+  // 灯光光晕
   room.drawGlow = (ctx) => {
     const dark = room.darkness();
+    if (room.isHome()) {
+      if (room.mushK <= 0.01) return;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = (0.04 + 0.06 * dark + 0.008 * Math.sin(Nest.clock * 1.8)) * room.mushK;
+      ctx.drawImage(Nest.img.glow_mush, -4, 50);
+      ctx.restore();
+      return;
+    }
     const gh = room.ghGlow();
     if (room.mushK <= 0.01 && room.treeK <= 0.01 && gh <= 0.01) return;
     ctx.save();
@@ -301,11 +466,15 @@
   Nest.room = room;
 })();
 
-// 飘着的小光点和松针
+// 光点和松针
 (() => {
   const { rnd } = Nest;
   const timer = { mote: 0.4, needle: rnd(30, 80) };
   const needles = [];
+
+  Nest.on('roomTheme', (theme) => {
+    if (theme === 'home') needles.length = 0;
+  });
 
   function needlePos(n) {
     return {
@@ -314,17 +483,15 @@
     };
   }
 
-  // 把一根松针吹开
-  function scatter(n) {
+  function scatter(n, px, py, floorY = 72) {
     const i = needles.indexOf(n);
     if (i < 0) return false;
     const p = needlePos(n);
     needles.splice(i, 1);
-    Nest.fx.flutter(p.x, p.y, 'needle', 3, 'back', 0.85);
+    Nest.fx.needleBits(px ?? p.x, py ?? p.y, floorY);
     return true;
   }
 
-  // 点一下扫扫松针
   function click(x, y) {
     for (let i = needles.length - 1; i >= 0; i--) {
       const n = needles[i];
@@ -340,8 +507,17 @@
     const R = Nest.room;
     if (R.mushBright && (timer.mote -= dt) <= 0) {
       timer.mote = rnd(1.2, 2.3);
-      const mx = Math.random() < 0.7 ? 37 + rnd(-2, 3) : 10 + rnd(-1, 2);
-      Nest.fx.spore(mx, 74);
+      if (R.isHome()) {
+        Nest.fx.spore(24 + rnd(-9, 9), 70 + rnd(-5, 5));
+      } else {
+        const mx = Math.random() < 0.7 ? 37 + rnd(-2, 3) : 10 + rnd(-1, 2);
+        Nest.fx.spore(mx, 74);
+      }
+    }
+
+    if (R.isHome()) {
+      if (needles.length) needles.length = 0;
+      return;
     }
 
     if ((timer.needle -= dt) <= 0) {
@@ -371,16 +547,11 @@
     }
   }
 
-  function chaseTarget() {
-    let n = needles.find((k) => k.x >= 80 && k.x <= 112);
-    if (!n) {
-      n = { x: rnd(88, 108), y: rnd(44, 52), vy: 5.8, ph: rnd(0, 6.28), landY: rnd(66, 68), rest: 0, age: 0 };
-      needles.push(n);
-    } else if (n.rest > 0) {
-      n.rest = Math.max(n.rest, 5);
-    }
+  function spawnChaseNeedle(x, y = 44, vy = 6.67) {
+    const n = { x: Nest.clamp(x, 82, 110), y, vy, ph: 0, landY: 67, rest: 0, age: 0 };
+    needles.push(n);
     return n;
   }
 
-  Nest.ambient = { update, drawWindow, chaseTarget, click, scatter };
+  Nest.ambient = { update, drawWindow, spawnChaseNeedle, click, scatter };
 })();

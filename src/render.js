@@ -1,4 +1,3 @@
-// 小光点和头上的情绪符号
 (() => {
   const { rnd, clamp } = Nest;
   const list = [];
@@ -14,6 +13,7 @@
     angry:       'fx_angry',
     star:        'fx_star',
     star_gold:   'fx_star_gold',
+    star_pale:   'fx_star_pale',
     note:        'fx_note',
     sweat:       'fx_sweat',
   };
@@ -43,7 +43,6 @@
     return item;
   }
 
-  // 弄清楚要画在哪
   function posArgs(a, b, c) {
     if (typeof a === 'function') return { anchor: a, ox: b || 0, oy: c || 0, x: 0, y: 0 };
     return { x: a, y: b };
@@ -118,10 +117,16 @@
       if (p.layer !== layer) continue;
       const a = alphaOf(p);
       if (a <= 0.01) continue;
-      const im = spriteOf(p);
-      if (!im) continue;
       const dx = Math.round(p.x + (p.dx || 0));
       const dy = Math.round(p.y + (p.dy || 0));
+      if (p.pixelColor) {
+        ctx.globalAlpha = a;
+        ctx.fillStyle = p.pixelColor;
+        ctx.fillRect(dx, dy, 1, 1);
+        continue;
+      }
+      const im = spriteOf(p);
+      if (!im) continue;
       if (p.lit && Nest.light) Nest.light.draw(ctx, im, dx, dy, 1, a);
       else { ctx.globalAlpha = a; ctx.drawImage(im, dx, dy); }
     }
@@ -149,6 +154,7 @@
     tilde(a, b, c) { add({ ...posArgs(a, b, c), vy: -1.8, life: 1.4, sway: 0.08, glyph: 'tilde' }); },
     star(a, b, c) { add({ ...posArgs(a, b, c), vy: -3.2, life: 1.4, sway: 0.10, glyph: 'star' }); },
     starGold(a, b, c) { add({ ...posArgs(a, b, c), vy: -2.4, life: 1.45, sway: 0.05, glyph: 'star_gold', alpha: 0.94 }); },
+    starPale(a, b, c) { add({ ...posArgs(a, b, c), vy: -3.6, life: 0.55, sway: 0.04, glyph: 'star_pale', alpha: 0.92 }); },
     note(a, b, c) { add({ ...posArgs(a, b, c), vx: 1.2, vy: -4.0, life: 1.55, sway: 0.14, glyph: 'note' }); },
     sweat(a, b, c) { add({ ...posArgs(a, b, c), vy: 1.8, g: 12, life: 0.95, glyph: 'sweat' }); },
     tear(a, b, c) { add({ ...posArgs(a, b, c), vy: 3.0, g: 14, life: 0.85, sprite: 'fx_tear', alpha: 0.95, lit: true }); },
@@ -190,6 +196,16 @@
       for (let i = list.length - 1; i >= 0; i--) if (list[i].tag === tag) list.splice(i, 1);
     },
     crumb(x, y, floorY, n = 3, kind = 'crumb', g = 240, life = 0.48) {
+      if (kind === 'lemoncake' || kind === 'cake' || kind === 'pudding') {
+        const cols = kind === 'pudding' ? ['#fbd983'] : ['#fbe79a', '#f0c987'];
+        for (let i = 0; i < n; i++) {
+          add({
+            x: x + rnd(-1.0, 1.4), y, vx: rnd(-4.5, 4.5), vy: -rnd(4.0, 8.5), g,
+            life, floor: floorY - 1, pixelColor: cols[i % cols.length],
+          });
+        }
+        return;
+      }
       const set = CRUMB_SETS[kind] || CRUMB_SETS.crumb;
       for (let i = 0; i < n; i++) {
         add({
@@ -232,6 +248,16 @@
         });
       }
     },
+    needleBits(x, y, floorY = 72) {
+      const set = FLUTTER_SETS.needle;
+      const vels = [[-5, -10], [4, -14], [7, -6]];
+      for (let i = 0; i < 3; i++) {
+        add({
+          x, y, vx: vels[i][0], vy: vels[i][1], g: 28, sway: 0.06,
+          life: 1.2, floor: floorY, sprite: set[i % set.length], alpha: 0.92, layer: 'front', lit: true,
+        });
+      }
+    },
     wisp(x, y, alpha = 0.65, layer = 'back') {
       add({
         x, y, dx: -2, dy: -4, vy: -1.8, sway: 0.04, life: 1.15, fadeIn: 0.18,
@@ -242,7 +268,7 @@
   };
 })();
 
-// 屋里的光照到东西上
+// 打光
 (() => {
   const AMB_LIT = {
     day:   [1.04, 1.03, 1.02],
@@ -265,9 +291,64 @@
     return { amb: open.map((v) => v * cm), ambOpen: open };
   }
 
-  // 看某一个点有多亮
+  // 日常木屋的光
+  const CELL = 4, GW = 30, GH = 23;
+  const homeMaps = {};
+  const LAMP_SHUT = { day: 0.55, dusk: 0.7 };
+  function homeGrid(name) {
+    const cv = document.createElement('canvas');
+    cv.width = 120; cv.height = 90;
+    const c = cv.getContext('2d');
+    c.drawImage(Nest.img[name], 0, 0);
+    const d = c.getImageData(0, 0, 120, 90).data, out = new Float32Array(GW * GH * 3);
+    for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
+      const sum = [1, 1, 1];
+      for (let y = Math.max(0, gy * CELL - 5); y < Math.min(90, gy * CELL + 9); y++) for (let x = Math.max(0, gx * CELL - 5); x < Math.min(120, gx * CELL + 9); x++) {
+        const i = (y * 120 + x) * 4;
+        sum[0] += d[i]; sum[1] += d[i + 1]; sum[2] += d[i + 2];
+      }
+      for (let k = 0; k < 3; k++) out[(gy * GW + gx) * 3 + k] = sum[k];
+    }
+    return out;
+  }
+  function homeMap(time) {
+    if (homeMaps[time]) return homeMaps[time];
+    const ref = homeGrid('home_day_off_open_dim_dark');
+    const of = (n) => homeGrid(`home_${time}_${n}`).map((v, i) => v / ref[i]);
+    const base = of('off_open_dim_dark');
+    const minus = (m) => m.map((v, i) => Math.max(0, v - base[i]));
+    return (homeMaps[time] = { base, tree: minus(of('on_open_dim_dark')), mush: minus(of('off_open_bright_dark')), lamp: minus(of('off_open_dim_lamp')) });
+  }
+  function homeAt(x, y) {
+    const R = Nest.room, { a, b, k } = R.blend;
+    const fx = Math.max(0, Math.min(GW - 1.001, (x - 2) / CELL)), fy = Math.max(0, Math.min(GH - 1.001, (y - 2) / CELL));
+    const ix = Math.floor(fx), iy = Math.floor(fy), u = fx - ix, v = fy - iy;
+    const pick = (g, c) => {
+      const q = (gx, gy) => g[(gy * GW + gx) * 3 + c];
+      return (q(ix, iy) * (1 - u) + q(ix + 1, iy) * u) * (1 - v) + (q(ix, iy + 1) * (1 - u) + q(ix + 1, iy + 1) * u) * v;
+    };
+    const one = (t) => {
+      const g = homeMap(t), cm = (t === 'night' ? 0.80 : 0.76);
+      const open = cm + (1 - cm) * R.openK;
+      let glow = 0;
+      const m = [0, 1, 2].map((c) => {
+        const add = (h) => pick(h.tree, c) * R.treeK + pick(h.mush, c) * R.mushK + pick(h.lamp, c) * R.ghK;
+        const day = add(g), base = pick(g.base, c);
+        const lamp = t === 'night' ? day : Math.max(day, add(homeMap('night')) * LAMP_SHUT[t] * (1 - R.openK));
+        if (c === 0) glow = lamp;
+        return Math.min(1.04, base + day, base * open + lamp);
+      });
+      return { m, warm: Math.min(0.5, glow * 0.45) };
+    };
+    const A = one(a);
+    if (a === b || k <= 0) return A;
+    const Z = one(b);
+    return { warm: A.warm + (Z.warm - A.warm) * k, m: A.m.map((q, i) => q + (Z.m[i] - q) * k) };
+  }
+
   function at(x, y) {
     const R = Nest.room;
+    if (R.isHome()) return homeAt(x, y);
     const { a, b, k } = R.blend;
     const mushK = R.mushK, treeK = R.treeK, openK = R.openK;
     const litK = Math.max(mushK, treeK);
@@ -312,31 +393,13 @@
     if (!o) {
       const cv = document.createElement('canvas');
       cv.width = w; cv.height = h;
-      o = { cv, ctx: cv.getContext('2d', { willReadFrequently: true }) };
+      o = { cv, ctx: cv.getContext('2d') };
       tmpMap.set(k, o);
     }
     return o;
   }
 
-  const nearRgb = (r, g, b, tr, tg, tb) => Math.abs(r - tr) <= 4 && Math.abs(g - tg) <= 4 && Math.abs(b - tb) <= 4;
-  const foxPxCache = new WeakMap();
-  const foxIdMap = new WeakMap();
-  const litFoxCache = new Map();
-  const LIT_CACHE_MAX = 120;
-  let foxIdSeq = 0;
-
-  function foxPixels(im) {
-    let cached = foxPxCache.get(im);
-    if (cached) return cached;
-    const { ctx: tctx } = scratch(im.width, im.height);
-    tctx.globalCompositeOperation = 'source-over';
-    tctx.clearRect(0, 0, im.width, im.height);
-    tctx.drawImage(im, 0, 0);
-    cached = new Uint8ClampedArray(tctx.getImageData(0, 0, im.width, im.height).data);
-    foxPxCache.set(im, cached);
-    return cached;
-  }
-
+  // 狐狸打光
   function litFox(im, x, y, strength) {
     const { warm, m } = at(x, y);
     const dark = Nest.room.darkness();
@@ -345,37 +408,24 @@
     const mb = Math.min(1.04, 1 + (m[2] - 1) * strength * 0.96);
     const wGlow = warm * 0.26 * strength * (0.45 + 0.55 * dark);
 
-    let fid = foxIdMap.get(im);
-    if (!fid) { fid = ++foxIdSeq; foxIdMap.set(im, fid); }
-    const key = `${fid}|${Math.round(mr * 100)}|${Math.round(mg * 100)}|${Math.round(mb * 100)}|${Math.round(wGlow * 100)}|${Math.round(dark * 100)}|${Math.round(warm * 100)}`;
-    const hit = litFoxCache.get(key);
-    if (hit) {
-      litFoxCache.delete(key);
-      litFoxCache.set(key, hit);
-      return hit;
-    }
-
-    const w = im.width, h = im.height;
-    const src = foxPixels(im);
-    const cv = document.createElement('canvas');
-    cv.width = w; cv.height = h;
-    const tctx = cv.getContext('2d', { willReadFrequently: true });
-    const id = tctx.createImageData(w, h);
+    const { cv: tmp, ctx: tctx } = scratch(im.width, im.height);
+    tctx.globalCompositeOperation = 'source-over';
+    tctx.clearRect(0, 0, im.width, im.height);
+    tctx.drawImage(im, 0, 0);
+    const id = tctx.getImageData(0, 0, im.width, im.height);
     const d = id.data;
     const clamp255 = (v) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
 
-    for (let i = 0; i < src.length; i += 4) {
-      const a = src[i + 3];
-      if (a === 0) continue;
-      d[i + 3] = a;
-      let r = src[i], g = src[i + 1], b = src[i + 2];
-      if (nearRgb(r, g, b, 28, 28, 40)) {
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      let r = d[i], g = d[i + 1], b = d[i + 2];
+      if (r === 28 && g === 28 && b === 40) {
         d[i] = clamp255(r * (0.75 + 0.25 * mr));
         d[i + 1] = clamp255(g * (0.75 + 0.25 * mg));
         d[i + 2] = clamp255(b * (0.78 + 0.22 * mb));
         continue;
       }
-      if (nearRgb(r, g, b, 90, 42, 18)) {
+      if (r === 90 && g === 42 && b === 18) {
         const wOut = warm * 0.30;
         const nightShift = dark * Math.max(0, 1 - warm * 1.15);
         r = (108 + 20 * wOut - 28 * nightShift) * (0.76 + 0.24 * mr);
@@ -398,18 +448,13 @@
       d[i + 2] = clamp255(b * mb);
     }
     tctx.putImageData(id, 0, 0);
-    tctx.fillStyle = 'rgba(0,0,0,0)';
-    tctx.fillRect(0, 0, 1, 1);
-    if (litFoxCache.size >= LIT_CACHE_MAX) litFoxCache.delete(litFoxCache.keys().next().value);
-    litFoxCache.set(key, cv);
-    return cv;
+    return tmp;
   }
 
-  // 给图片打上光
   function lit(im, x, y, strength = 1) {
     if (im && im.fox) return litFox(im, x, y, strength);
     const { warm, m } = at(x, y);
-    const w = warm * 0.48 * strength;
+    const w = Nest.room.isHome() ? 0 : warm * 0.48 * strength;
     const mr = 1 + (m[0] - 1) * strength;
     const mg = 1 + (m[1] - 1) * strength;
     const mb = 1 + (m[2] - 1) * strength;
@@ -440,7 +485,7 @@
     ctx.globalAlpha = prev;
   }
 
-  // 影子跟着白天晚上变
+  // 影子
   function drawShadow(ctx, x, y, w, alpha) {
     const dark = Nest.room.darkness();
     const rx = Math.round(x), ry = Math.round(y), rw = Math.max(1, Math.round(w));
@@ -455,34 +500,25 @@
     ctx.globalAlpha = 1;
   }
 
-  // 朝光那边的毛边亮一点金色
-  function rimAt(x, y) {
-    const R = Nest.room;
-    const dark = R.darkness();
-    const envMul = 0.32 + 0.68 * dark;
-    const fx = x, fy = y - 6;
-    const dm = Math.min(Math.hypot(fx - 37, (fy - 77) * 1.15), Math.hypot(fx - 10, (fy - 78) * 1.15));
-    const dt = Math.hypot(fx - 101, fy - 36);
-    const dg = Math.hypot(fx - 60.5, (fy - 39.5) * 1.05);
-    const warmRim = Math.min(0.28, Math.max(0, 1 - dm / 32) * (0.04 + 0.26 * R.mushK));
-    const treeRim = Math.min(0.22, Math.max(0, 1 - dt / 30) * 0.22) * R.treeK;
-    const ghRim = Math.min(0.22, Math.max(0, 1 - dg / 22) * 0.22) * R.ghGlow();
-    return { k: Math.max(warmRim, treeRim, ghRim) * envMul, color: dark > 0.35 ? WARM_RIM : DAY_RIM };
+  // 边缘光
+  function rimAt() {
+    return { k: 0, color: null };
   }
 
   Nest.light = { at, lit, draw, drawShadow, rimAt };
 })();
 
-// 小狐狸放大和毛边先存着
+// 贴图变形缓存
 (() => {
   const rimCache = new Map();
   const scaledCache = new Map();
   const coreCache = new Map();
+  const heldMixCache = new Map();
+  const squashCache = new Map();
+  const inhaleCache = new Map();
   const OUT_R = 90, OUT_G = 42, OUT_B = 18;
   const EYE_R = 28, EYE_G = 28, EYE_B = 40;
-  const nearRgb = (r, g, b, tr, tg, tb) => Math.abs(r - tr) <= 4 && Math.abs(g - tg) <= 4 && Math.abs(b - tb) <= 4;
 
-  // 毛边的颜色先存着
   function tintRim(im, color) {
     const key = `${im.src}|${color}`;
     if (rimCache.has(key)) return rimCache.get(key);
@@ -497,13 +533,12 @@
     return cv;
   }
 
-  // 找出身体和五官在图上哪里
   function parseCore(im) {
     if (coreCache.has(im.src)) return coreCache.get(im.src);
     const w = im.width, h = im.height;
     const cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
-    const cx = cv.getContext('2d', { willReadFrequently: true });
+    const cx = cv.getContext('2d');
     cx.drawImage(im, 0, 0);
     const id = cx.getImageData(0, 0, w, h), d = id.data;
     const origA = new Uint8Array(w * h);
@@ -515,7 +550,7 @@
         origA[i] = d[k + 3];
         if (d[k + 3] > 0) {
           if (y > maxOrigY) maxOrigY = y;
-          if (nearRgb(d[k], d[k + 1], d[k + 2], OUT_R, OUT_G, OUT_B)) isOut[i] = 1;
+          if (d[k] === OUT_R && d[k + 1] === OUT_G && d[k + 2] === OUT_B) isOut[i] = 1;
         }
       }
     }
@@ -535,7 +570,7 @@
         if (x > bx1) bx1 = x;
         if (y < by0) by0 = y;
         if (y > by1) by1 = y;
-        if (nearRgb(core[k], core[k + 1], core[k + 2], EYE_R, EYE_G, EYE_B)) {
+        if (core[k] === EYE_R && core[k + 1] === EYE_G && core[k + 2] === EYE_B) {
           eyeXs.add(x);
           eyeYs.add(y);
         }
@@ -545,7 +580,7 @@
       if (ex > 0) {
         for (const ey of eyeYs) {
           const k = (ey * w + (ex - 1)) * 4;
-          if (core[k + 3] > 0 && nearRgb(core[k], core[k + 1], core[k + 2], 255, 241, 220)) eyeXs.add(ex - 1);
+          if (core[k + 3] > 0 && core[k] === 255 && core[k + 1] === 241 && core[k + 2] === 220) eyeXs.add(ex - 1);
         }
       }
     }
@@ -565,7 +600,6 @@
     return info;
   }
 
-  // 算好身体每一行每一列怎么取色
   function smartIndices(n, target, prot, priLo, priHi, bodyLo, bodyHi) {
     if (target === n) return Array.from({ length: n }, (_, i) => i);
     const pri = [], sec = [], rest = [];
@@ -612,7 +646,6 @@
     return out;
   }
 
-  // 重新画放大的小狐狸和外描边
   function scale(im, dw, dh) {
     const key = `${im.src}|${dw}|${dh}`;
     if (scaledCache.has(key)) return scaledCache.get(key);
@@ -649,15 +682,13 @@
       }
     }
     cx.putImageData(out, 0, 0);
-    cx.fillStyle = 'rgba(0,0,0,0)';
-    cx.fillRect(0, 0, 1, 1);
 
     const rcv = document.createElement('canvas');
     rcv.width = bw; rcv.height = bh;
     const rcx = rcv.getContext('2d');
     const rimData = rcx.createImageData(bw, bh), rd = rimData.data;
-    const isFur = (k) => nearRgb(sd[k], sd[k + 1], sd[k + 2], 240, 138, 58)
-      || nearRgb(sd[k], sd[k + 1], sd[k + 2], 200, 104, 36);
+    const isFur = (k) => (sd[k] === 240 && sd[k + 1] === 138 && sd[k + 2] === 58)
+      || (sd[k] === 200 && sd[k + 1] === 104 && sd[k + 2] === 36);
     for (let y = 1; y < bh - 1; y++) {
       for (let x = 1; x < bw - 1; x++) {
         const k = (y * bw + x) * 4;
@@ -668,10 +699,7 @@
       }
     }
     rcx.putImageData(rimData, 0, 0);
-    rcx.fillStyle = 'rgba(0,0,0,0)';
-    rcx.fillRect(0, 0, 1, 1);
     rcv.src = `${key}|rim`;
-    cv.src = key;
     cv.scaledRim = rcv;
     cv.fox = im.fox;
     cv.footY = maxOutY >= 0 ? maxOutY + 1 + origPad : bh - 1;
@@ -679,5 +707,100 @@
     return cv;
   }
 
-  Nest.sprite = { tintRim, scale };
+  // 拎起拼图
+  function mixHeld(faceKey, bodyKey) {
+    const face = Nest.img[`fox_${faceKey}`];
+    const body = Nest.img[`fox_${bodyKey}`];
+    if (!face || !body) return face || body || null;
+    if (face === body) return body;
+    const key = `${faceKey}|${bodyKey}`;
+    if (heldMixCache.has(key)) return heldMixCache.get(key);
+    const w = body.width, h = body.height;
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d');
+    cx.drawImage(face, 0, 0, w, 10, 0, 0, w, 10);
+    cx.drawImage(body, 0, 10, w, h - 10, 0, 10, w, h - 10);
+    cv.src = `held_mix:${key}`;
+    cv.fox = true;
+    if (face.rim && body.rim) {
+      const rcv = document.createElement('canvas');
+      rcv.width = w; rcv.height = h;
+      const rcx = rcv.getContext('2d');
+      rcx.drawImage(face.rim, 0, 0, w, 10, 0, 0, w, 10);
+      rcx.drawImage(body.rim, 0, 10, w, h - 10, 0, 10, w, h - 10);
+      rcv.src = `${cv.src}|rim`;
+      cv.rim = rcv;
+    }
+    heldMixCache.set(key, cv);
+    return cv;
+  }
+
+  // 抽行压扁
+  function pickLines(n, target, at) {
+    if (target === n) return Array.from({ length: n }, (_, i) => i);
+    const k = Math.round(n * at);
+    const idx = Array.from({ length: n }, (_, i) => i);
+    while (idx.length > target && idx.length > 2) idx.splice(Math.min(k, idx.length - 1), 1);
+    while (idx.length < target) idx.splice(Math.min(k, idx.length - 1), 0, idx[Math.min(k, idx.length - 1)]);
+    return idx;
+  }
+
+  function squash(im, dw, dh, key) {
+    if (!im || (dw === im.width && dh === im.height)) return im;
+    const ck = `${key || im.src || ''}|${dw}|${dh}`;
+    if (squashCache.has(ck)) return squashCache.get(ck);
+    const rows = pickLines(im.height, dh, 0.7);
+    const cols = pickLines(im.width, dw, 0.45);
+    const cv = document.createElement('canvas');
+    cv.width = cols.length;
+    cv.height = rows.length;
+    const cx = cv.getContext('2d');
+    cx.imageSmoothingEnabled = false;
+    const tmp = document.createElement('canvas');
+    tmp.width = im.width;
+    tmp.height = im.height;
+    const tx = tmp.getContext('2d');
+    tx.drawImage(im, 0, 0);
+    const src = tx.getImageData(0, 0, im.width, im.height).data;
+    const out = cx.createImageData(cols.length, rows.length);
+    const dst = out.data;
+    for (let y = 0; y < rows.length; y++) {
+      const sy = rows[y];
+      for (let x = 0; x < cols.length; x++) {
+        const sk = (sy * im.width + cols[x]) * 4;
+        const dk = (y * cols.length + x) * 4;
+        dst[dk] = src[sk];
+        dst[dk + 1] = src[sk + 1];
+        dst[dk + 2] = src[sk + 2];
+        dst[dk + 3] = src[sk + 3];
+      }
+    }
+    cx.putImageData(out, 0, 0);
+    cv.fox = im.fox;
+    cv.src = ck;
+    squashCache.set(ck, cv);
+    return cv;
+  }
+
+  // 呼吸吸气帧
+  function inhale(im) {
+    if (!im) return null;
+    const ck = im.src || '';
+    if (ck && inhaleCache.has(ck)) return inhaleCache.get(ck);
+    const w = im.width, h = im.height;
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h + 1;
+    const cx = cv.getContext('2d');
+    cx.imageSmoothingEnabled = false;
+    cx.drawImage(im, 0, 0, w, 13, 0, 0, w, 13);
+    cx.drawImage(im, 0, 12, w, 1, 0, 13, w, 1);
+    cx.drawImage(im, 0, 13, w, h - 13, 0, 14, w, h - 13);
+    if (ck) inhaleCache.set(ck, cv);
+    return cv;
+  }
+
+  Nest.squash = squash;
+  Nest.sprite = { tintRim, scale, mixHeld, inhale };
 })();

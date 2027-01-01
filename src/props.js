@@ -1,4 +1,3 @@
-// 小东西掉下来和它们的影子
 (() => {
   const { clamp } = Nest;
   const B = () => Nest.room.BOUNDS;
@@ -55,25 +54,62 @@
     return Math.min(b.floorMax, Math.round(bottomY));
   }
 
-  function surfaces(includeHidden = false) {
+  function canStoreInCabinet(it) {
+    return !!it && (it.id === 'book' || it.id === 'camera');
+  }
+
+  function inCabinet(it) {
+    if (!canStoreInCabinet(it) || it.state !== 'rest') return false;
+    const c = B().cabSlot;
+    const cx = it.x + it.w / 2;
+    return cx >= c.x0 && cx <= c.x1 && Math.abs(it.bottom() - c.top) <= 1.5;
+  }
+
+  function cabinetOccupant(exclude = null) {
+    for (const obj of [Nest.book && Nest.book.item, Nest.camera && Nest.camera.item]) {
+      if (!obj || obj === exclude) continue;
+      if (Nest.curio && !Nest.curio.isVisualPlaced(obj.id)) continue;
+      if (inCabinet(obj)) return obj;
+    }
+    return null;
+  }
+
+  function cabSlotAvailable(it, includeHidden = false) {
+    if (!canStoreInCabinet(it)) return false;
+    if (!includeHidden && !Nest.room.cabinet) return false;
+    return !cabinetOccupant(it);
+  }
+
+  function behindClosedCabinet(it) {
+    return !Nest.room.cabinet && inCabinet(it);
+  }
+
+  function cabAlpha(it) {
+    return inCabinet(it) ? Nest.room.cabFade : 1;
+  }
+
+  function surfaces(includeHidden = false, it = null) {
     const b = B();
-    if (includeHidden || Nest.room.curt === 'open') return [b.shelf, b.winSill, b.cabinet, b.stumpTop];
-    return [b.shelf, b.cabinet, b.stumpTop];
+    const list = [b.shelf, b.cabinet];
+    if (!Nest.room.isHome()) list.push(b.stumpTop);
+    if (includeHidden || Nest.room.curt === 'open') list.splice(1, 0, b.winSill);
+    if (cabSlotAvailable(it, includeHidden)) list.push(b.cabSlot);
+    return list;
   }
 
   function findSurface(it, beforeBottom) {
     if (it.vy <= 0) return null;
     const cx = it.x + it.w / 2;
-    for (const s of surfaces(false)) {
+    for (const s of surfaces(false, it)) {
       if (cx >= s.x0 && cx <= s.x1 && beforeBottom <= s.top + 3.5 && it.bottom() >= s.top) return s;
     }
     return null;
   }
 
-  function surfaceYAt(cx, bottomY, includeHidden = true) {
+  function surfaceYAt(cx, bottomY, includeHidden = true, it = null) {
     const b = B();
     if (includeHidden && cx >= 8 && cx <= 42 && Math.abs(bottomY - b.winSill.top) <= 1.5) return b.winSill.top;
-    for (const s of surfaces(includeHidden)) {
+    for (const s of surfaces(includeHidden, it)) {
       if (cx >= s.x0 && cx <= s.x1 && Math.abs(bottomY - s.top) <= 1.5) return s.top;
     }
     return null;
@@ -87,6 +123,66 @@
     return cx >= 8 && cx <= 42 && Math.abs(bot - s.top) <= 1.5;
   }
 
+  function onStumpTop(it) {
+    if (!it || it.state !== 'rest') return false;
+    const s = B().stumpTop;
+    const cx = it.x + it.w / 2;
+    return cx >= s.x0 - 3 && cx <= s.x1 + 3 && Math.abs(it.bottom() - s.top) <= 1.5;
+  }
+
+  function startTentSlide(it, targetX, targetFloor, onDone) {
+    const startX = it.x;
+    const startY = it.y;
+    const endX = clamp(targetX, B().wallL, B().wallR - it.w);
+    const endY = targetFloor - it.h;
+    it.state = 'slide';
+    it.vx = 0;
+    it.vy = 0;
+    it.slide = {
+      t: 0,
+      hopDur: 0.22,
+      slideDur: 0.58,
+      x0: startX,
+      y0: startY,
+      x1: endX,
+      y1: endY,
+      dusted: false,
+      onDone,
+    };
+  }
+
+  function stepTentSlide(it, dt) {
+    if (!it.slide || it.state !== 'slide') return false;
+    const s = it.slide;
+    s.t += dt;
+    if (s.t < s.hopDur) {
+      const u = s.t / s.hopDur;
+      it.x = s.x0;
+      it.y = s.y0 - Math.sin(Math.PI * u) * 3;
+      return true;
+    }
+    if (!s.dusted) {
+      s.dusted = true;
+      Nest.fx.dust(it.x + it.w / 2, it.bottom(), 2);
+    }
+    const u = clamp((s.t - s.hopDur) / s.slideDur, 0, 1);
+    const p = u * u;
+    it.x = s.x0 + (s.x1 - s.x0) * p;
+    it.y = s.y0 + (s.y1 - s.y0) * p;
+    if (u >= 1) {
+      it.x = s.x1;
+      it.y = s.y1;
+      it.state = 'rest';
+      it.oy = 0.8;
+      it.ovy = 0;
+      const done = s.onDone;
+      it.slide = null;
+      Nest.fx.dust(it.x + it.w / 2, it.bottom(), 3);
+      if (done) done();
+    }
+    return true;
+  }
+
   function behindClosedCurtain(it) {
     return Nest.room.curt === 'closed' && onWinSill(it);
   }
@@ -95,12 +191,28 @@
     const b = B();
     it.x = clamp(it.x, b.wallL, b.wallR - it.w);
     const cx = it.x + it.w / 2;
-    const elevated = surfaceYAt(cx, it.bottom(), true);
+    const elevated = surfaceYAt(cx, it.bottom(), true, it);
     if (elevated != null) {
       it.y = elevated - it.h;
       if (elevated === b.winSill.top) {
         it.x = clamp(it.x, b.winSill.x0 - it.w / 2, b.winSill.x1 - it.w / 2);
+      } else if (elevated === b.cabSlot.top) {
+        it.x = clamp(it.x, b.cabSlot.xMin, b.cabSlot.xMax);
       }
+      return;
+    }
+    if (!Nest.room.isHome() && it.stumpSaved && Number.isFinite(+it.stumpSaved.x) && Number.isFinite(+it.stumpSaved.y)) {
+      it.x = clamp(+it.stumpSaved.x, b.wallL, b.wallR - it.w);
+      it.y = +it.stumpSaved.y;
+      it.stumpSaved = null;
+      return;
+    }
+    if (Nest.room.isHome() && cx >= b.stumpTop.x0 - 3 && cx <= b.stumpTop.x1 + 3 && Math.abs(it.bottom() - b.stumpTop.top) <= 2) {
+      if (!it.stumpSaved) it.stumpSaved = { x: Math.round(it.x), y: Math.round(b.stumpTop.top - it.h) };
+      const slots = { book: 62, camera: 72, mug: 82, plate: 90, plate_cookie: 90, plate_lemoncake: 52, plate_pudding: 44 };
+      const tx = slots[it.id] ?? (62 + ((it.id.charCodeAt(0) % 4) * 9));
+      it.x = clamp(tx, b.wallL, b.wallR - it.w);
+      it.y = b.floorMax - it.h;
       return;
     }
     const minB = floorMinAt(cx, it.w / 2);
@@ -114,6 +226,18 @@
     it.y += it.oy;
     still(it);
     it.state = 'fall';
+    if (cabSlotAvailable(it, false)) {
+      const c = b.cabSlot;
+      const cx = it.x + it.w / 2;
+      const cy = it.y + it.h / 2;
+      if (cx >= c.x0 - 1 && cx <= c.x1 + 1 && cy >= c.y0 - 1 && cy <= c.y1 + 1) {
+        it.x = clamp(it.x, c.xMin, c.xMax);
+        if (it.bottom() > c.top - 0.5) it.y = c.top - it.h - 1.5;
+        it.vx = clamp(vx * 0.12, -12, 12);
+        it.vy = clamp(Math.max(vy * 0.25, 14), 14, 48);
+        return clamp(Math.round(it.bottom()), b.floorDef, b.floorMax);
+      }
+    }
     it.vx = clamp(vx * 0.55, -90, 90);
     it.vy = clamp(vy * 0.45, -100, 100);
     return clamp(Math.round(it.bottom()), b.floorDef, b.floorMax);
@@ -131,10 +255,10 @@
     }
   }
 
-  const layerY = (it) => (it.state === 'held' ? 999 : it.state === 'fall' ? 998 : it.bottom());
+  const layerY = (it) => (it.state === 'held' ? 999 : (it.state === 'fall' || it.state === 'slide') ? 998 : it.bottom());
 
   function handle(it, hooks = {}) {
-    const valid = () => it.state !== 'held' && !behindClosedCurtain(it) && (!hooks.canHit || hooks.canHit());
+    const valid = () => it.state !== 'held' && !behindClosedCurtain(it) && !behindClosedCabinet(it) && (!hooks.canHit || hooks.canHit());
     return {
       item: it,
       valid,
@@ -146,6 +270,8 @@
       center: () => it.center(),
       pickUp() {
         it.state = 'held';
+        it.slide = null;
+        it.stumpSaved = null;
         it.hop = 0;
         still(it);
         it.ax = Nest.hand.x;
@@ -167,11 +293,11 @@
     Nest.light.drawShadow(ctx, Math.round(cx) - half, gy, half * 2, a);
   }
 
-  function drawSprite(ctx, im, it) {
-    Nest.light.draw(ctx, im, Math.round(it.x + it.ox), Math.round(it.y + it.oy - (it.hop > 0.04 ? 1 : 0)));
+  function drawSprite(ctx, im, it, alpha = 1) {
+    Nest.light.draw(ctx, im, Math.round(it.x + it.ox), Math.round(it.y + it.oy - (it.hop > 0.04 ? 1 : 0)), 1, alpha);
   }
 
-  // 每一帧东西怎么动
+  // 物理
   function stepBody(it, dt, opts = {}) {
     const {
       grav = 300,
@@ -192,6 +318,7 @@
     } = opts;
 
     if (it.hop > 0) it.hop = Math.max(0, it.hop - dt);
+    if (it.state === 'slide') { stepTentSlide(it, dt); return; }
     if (it.state === 'held') {
       const H = Nest.hand;
       if (!H.holding || H.holding.item !== it) {
@@ -213,11 +340,13 @@
     bounceWalls(it, wallBounce);
 
     const handleLanding = (surfaceY, onRug, hitVy, surf) => {
+      const inCab = surf === b.cabSlot;
+      if (inCab) it.x = clamp(it.x, b.cabSlot.xMin, b.cabSlot.xMax);
       const cx = it.x + it.w / 2;
       it.y = surfaceY - it.h;
       if (onImpact) onImpact(hitVy, onRug, surf);
 
-      const bounceK = onRug ? rugBounce : floorBounce;
+      const bounceK = inCab ? 0 : (onRug ? rugBounce : floorBounce);
       const minV = onRug ? rugHitMin : hitMin;
       if (bounceK > 0 && hitVy > minV && it.bounces < maxBounces) {
         it.bounces++;
@@ -231,7 +360,11 @@
       it.vy = 0;
       it.bounces = 0;
       it.state = 'rest';
-      if (onRug) {
+      if (inCab) {
+        it.hop = 0;
+        it.oy = clamp(hitVy * 0.004, 0.20, 0.60);
+        it.ovy = 0;
+      } else if (onRug) {
         it.hop = 0;
         it.oy = clamp(hitVy * 0.008 * rugSink, 0.50, 1.35);
         it.ovy = 0;
@@ -258,11 +391,11 @@
     }
   }
 
-  // 找正下面的台面有多高
-  function shadowFloorAt(cx, bottomY, hw = 0) {
+  // 影子
+  function shadowFloorAt(cx, bottomY, hw = 0, it = null) {
     const b = B();
     let best = null;
-    for (const s of surfaces(false)) {
+    for (const s of surfaces(false, it)) {
       if (cx >= s.x0 && cx <= s.x1 && bottomY <= s.top + 1.5 && (best === null || s.top < best.top)) best = s;
     }
     if (best !== null) return { y: best.top, elevated: true, isWinSill: best === b.winSill };
@@ -274,21 +407,20 @@
     };
   }
 
-  // 算影子多大、多淡
   function shadowSpec(it, onFloor) {
     const cx = it.x + it.w / 2;
     if (onFloor) {
       return { cx, gy: it.bottom(), lift: 0, alpha: 0.26, behindCurtain: false };
     }
     if (it.state === 'rest') {
-      const elev = surfaceYAt(cx, it.bottom(), true);
+      const elev = surfaceYAt(cx, it.bottom(), true, it);
       const gy = elev ?? it.bottom();
       return {
         cx, gy, lift: Math.max(0, gy - it.bottom()), alpha: elev != null ? 0.20 : 0.26,
         behindCurtain: onWinSill(it),
       };
     }
-    const under = shadowFloorAt(cx, it.bottom(), it.w / 2);
+    const under = shadowFloorAt(cx, it.bottom(), it.w / 2, it);
     const gy = Math.max(it.bottom(), under.y);
     return {
       cx, gy, lift: Math.max(0, gy - it.bottom()), alpha: under.elevated ? 0.20 : 0.26,
@@ -296,233 +428,22 @@
     };
   }
 
-  // 把影子画出来
-  function shadowDrawable(it, width, onFloor) {
+  function shadowDrawable(it, width, onFloor, alphaMul = 1) {
     const s = shadowSpec(it, onFloor);
+    const inCab = inCabinet(it);
+    const gy = inCab ? B().cabSlot.top - 1 : s.gy;
     return {
       y: s.gy - 0.5,
       behindCurtain: s.behindCurtain,
-      draw(ctx) { drawShadow(ctx, s.cx, width, s.gy, s.lift, s.alpha); },
+      draw(ctx) { drawShadow(ctx, s.cx, width, gy, s.lift, s.alpha * alphaMul); },
     };
   }
 
   Nest.prop = {
     create, still, follow, relax, onRugX, surfaces, surfaceYAt,
-    onWinSill, behindClosedCurtain,
+    onWinSill, onStumpTop, startTentSlide, stepTentSlide,
+    behindClosedCurtain, inCabinet, cabinetOccupant, behindClosedCabinet, cabAlpha,
     floorMinAt, floorAt, clampSaved, drop, layerY, handle, drawShadow,
     drawSprite, stepBody, shadowFloorAt, shadowDrawable,
   };
-})();
-
-// 笔记本
-(() => {
-  const P = Nest.prop;
-  const B = Nest.room.BOUNDS;
-  const HOME = { x: 86, y: 72 };
-
-  const store = Nest.store('hollow.book');
-  const item = P.create('book', 8, 6, HOME.x, HOME.y, { open: false });
-
-  const save = () => store.save({
-    x: Math.round(item.x),
-    y: Math.round(item.y),
-    open: item.open,
-  });
-
-  const saved = store.load();
-  if (saved && Number.isFinite(+saved.x) && Number.isFinite(+saved.y)) {
-    item.x = +saved.x;
-    item.y = +saved.y;
-    item.open = !!saved.open;
-    P.clampSaved(item);
-  }
-
-  const onFloor = () => item.state === 'rest' && item.bottom() >= B.floorMin - 2;
-  const ready = () => onFloor();
-
-  function openBook() {
-    if (item.open) return;
-    item.open = true;
-    item.hop = 0.12;
-    save();
-  }
-
-  function closeBook() {
-    if (!item.open) return;
-    item.open = false;
-    item.hop = 0.11;
-    save();
-  }
-
-  const handle = P.handle(item, {
-    onPickUp() { Nest.emit('bookTaken', item); },
-    onThrow(vx, vy) { item.floorY = P.drop(item, vx, vy); },
-    onPoke() {
-      item.open = !item.open;
-      item.hop = 0.12;
-      save();
-      Nest.emit('bookToggled', item);
-    },
-  });
-
-  function update(dt) {
-    // 笔记本掉下来
-    P.stepBody(item, dt, {
-      grav: 185,
-      airDrag: 0.90,
-      wallBounce: 0.15,
-      floorBounce: 0,
-      rugBounce: 0,
-      maxBounces: 0,
-      hop: 0.09,
-      sink: 0.35,
-      rugSink: 0.70,
-      dust: 2,
-      onSettle() {
-        if (onFloor()) Nest.emit('bookPlaced', item);
-        save();
-      },
-    });
-  }
-
-  function drawables() {
-    return [
-      P.shadowDrawable(item, item.open ? 8 : 7, onFloor()),
-      {
-        y: P.layerY(item),
-        behindCurtain: P.onWinSill(item),
-        draw(ctx) {
-          const key = item.open ? 'book_open' : 'book_closed';
-          const dx = item.open ? -0.5 : 0;
-          const dy = item.hop > 0.04 ? -1 : 0;
-          Nest.light.draw(ctx, Nest.img[key], Math.round(item.x + item.ox + dx), Math.round(item.y + item.oy + dy));
-        },
-      },
-    ];
-  }
-
-  Nest.book = { item, handle, onFloor, ready, openBook, closeBook, update, drawables };
-})();
-
-// 相机
-(() => {
-  const { clamp, easeOut } = Nest;
-  const P = Nest.prop;
-  const B = Nest.room.BOUNDS;
-  const HOME = { x: 102, y: 77 };
-
-  const store = Nest.store('hollow.camera');
-  const item = P.create('camera', 8, 6, HOME.x, HOME.y);
-  let flashT = 0;
-  let photo = null;
-
-  const save = () => store.save({ x: Math.round(item.x), y: Math.round(item.y) });
-  const saved = store.load();
-  if (saved && Number.isFinite(+saved.x) && Number.isFinite(+saved.y)) {
-    item.x = +saved.x;
-    item.y = +saved.y;
-    P.clampSaved(item);
-  }
-
-  const onFloor = () => item.state === 'rest' && item.bottom() >= B.floorMin - 2;
-  const ready = () => onFloor() && flashT <= 0;
-
-  // 闪一下，吐出照片
-  function snap(by = 'user') {
-    if (item.state !== 'rest' || flashT > 0.08) return false;
-    item.hop = 0.12;
-    flashT = 0.24;
-    photo = { t: 0, dur: 1.90 };
-    Nest.emit('cameraSnap', item, by);
-    return true;
-  }
-
-  const handle = P.handle(item, {
-    onPickUp() {
-      photo = null;
-      flashT = 0;
-      Nest.emit('cameraTaken', item);
-    },
-    onThrow(vx, vy) { item.floorY = P.drop(item, vx, vy); },
-    onPoke() { snap('user'); },
-  });
-
-  function update(dt) {
-    if (flashT > 0) flashT = Math.max(0, flashT - dt);
-    if (photo) {
-      photo.t += dt;
-      if (photo.t >= photo.dur) photo = null;
-    }
-    // 相机掉下来
-    P.stepBody(item, dt, {
-      grav: 405,
-      airDrag: 0.12,
-      wallBounce: 0.18,
-      floorBounce: 0.20,
-      rugBounce: 0,
-      hitMin: 90,
-      vxKeep: 0.18,
-      maxBounces: 1,
-      hop: 0,
-      sink: 1.15,
-      rugSink: 1.35,
-      dust: 3,
-      onSettle() {
-        if (onFloor()) Nest.emit('cameraPlaced', item);
-        save();
-      },
-    });
-  }
-
-  function drawOverlay(ctx) {
-    const x = Math.round(item.x + item.ox);
-    const y = Math.round(item.y + item.oy - (item.hop > 0.04 ? 1 : 0));
-
-    // 闪光的图
-    if (flashT > 0) {
-      const p = flashT / 0.24;
-      const flashIm = Nest.img[p > 0.45 ? 'cam_flash_0' : 'cam_flash_1'];
-      ctx.globalAlpha = Math.min(1, p * 1.35);
-      ctx.drawImage(flashIm, x, y - 2);
-      ctx.globalAlpha = 1;
-    }
-
-    // 照片慢慢滑出来
-    if (photo) {
-      const { t, dur } = photo;
-      const slide = easeOut(Math.min(1, t / 0.36));
-      const alpha = easeOut(Math.min(1, (dur - t) / 0.42));
-      const slotY = y + 1;
-      const py = clamp(Math.round(slotY - slide * 7.5), 3, 82);
-      const px = clamp(x + 2, 4, 112);
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, 0, 120, slotY);
-      ctx.clip();
-      Nest.light.draw(ctx, Nest.img.polaroid, px, py, 0.90, alpha);
-      ctx.restore();
-    }
-  }
-
-  function drawables() {
-    const behind = P.onWinSill(item);
-    const list = [
-      P.shadowDrawable(item, 7, onFloor()),
-      {
-        y: P.layerY(item),
-        behindCurtain: behind,
-        draw(ctx) { P.drawSprite(ctx, Nest.img.camera, item); },
-      },
-    ];
-    if (flashT > 0 || photo) {
-      list.push({
-        y: P.layerY(item) + 0.1,
-        behindCurtain: behind,
-        draw(ctx) { drawOverlay(ctx); },
-      });
-    }
-    return list;
-  }
-
-  Nest.camera = { item, handle, onFloor, ready, snap, update, drawables };
 })();

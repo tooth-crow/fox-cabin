@@ -1,10 +1,9 @@
-// 窗外的天和天气
 (() => {
   const { rnd, clamp, easeIO } = Nest;
   const GX0 = 10, GY0 = 10, GW = 30, GH = 30;
   const METEOR_SEC = 0.7;
 
-  // 一天二十四小时天和云是什么颜色
+  // 天色
   const SKY_HOURS = [0.0, 2.5, 5.0, 6.4, 8.0, 11.0, 14.5, 16.6, 17.9, 19.3, 21.0];
   const CLOUD_STOPS = [
     [0.0,  'night', 0.58],
@@ -93,7 +92,7 @@
       if ((flock.dir > 0 && flock.x > GW + 10) || (flock.dir < 0 && flock.x < -10)) flock = null;
     }
 
-    // 不同时候下不同的雪
+    // 下雪
     const snowWindow = h < 8.5 || h >= 16.5;
     if (!snow.init) {
       snow.init = true;
@@ -142,7 +141,7 @@
     }
   }
 
-  function draw(ctx, h, clock) {
+  function draw(ctx, h, clock, theme = Nest.room.theme) {
     h = ((h % 24) + 24) % 24;
     const { i, next, k } = blendIndex(SKY_HOURS, h);
 
@@ -150,7 +149,7 @@
     bctx.globalAlpha = 1;
     bctx.clearRect(0, 0, GW, GH);
 
-    // 天的底色
+    // 天空
     drawPair(bctx, 'sky_bg', i, next, k);
 
     // 星星和流星
@@ -177,7 +176,7 @@
       }
     }
 
-    // 太阳月亮怎么走
+    // 太阳和月亮
     if (h >= 5.8 && h <= 18.4) {
       const p = clamp((h - 6.0) / 12.2, 0, 1);
       const sx = Math.round(4 + p * 22) - 3;
@@ -225,7 +224,7 @@
       }
     }
 
-    // 远处的山和雪松
+    // 山和雪松
     drawPair(bctx, 'sky_land', i, next, k);
 
     // 雪
@@ -241,18 +240,14 @@
       bctx.globalAlpha = 1;
     }
 
-    // 窗框和窗上的霜花
-    if (Nest.light) {
-      bctx.drawImage(Nest.light.lit(Nest.img.sky_bars, GX0 + 15, GY0 + 15), 0, 0);
-      bctx.drawImage(Nest.light.lit(Nest.img.sky_frost, GX0 + 15, GY0 + 15), 0, 0);
-    } else {
-      bctx.drawImage(Nest.img.sky_bars, 0, 0);
-      bctx.drawImage(Nest.img.sky_frost, 0, 0);
-    }
+    // 窗框
+    const barsIm = Nest.img[theme === 'home' ? 'home_sky_bars' : 'sky_bars'];
+    const maskIm = Nest.img[theme === 'home' ? 'home_sky_mask' : 'sky_mask'];
+    bctx.drawImage(Nest.light.lit(barsIm, GX0 + 15, GY0 + 15), 0, 0);
+    bctx.drawImage(Nest.light.lit(Nest.img.sky_frost, GX0 + 15, GY0 + 15), 0, 0);
 
-    // 只露出窗格里面那一块
     bctx.globalCompositeOperation = 'destination-in';
-    bctx.drawImage(Nest.img.sky_mask, 0, 0);
+    bctx.drawImage(maskIm, 0, 0);
     bctx.globalCompositeOperation = 'source-over';
 
     ctx.drawImage(buf, GX0, GY0);

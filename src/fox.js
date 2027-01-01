@@ -1,10 +1,9 @@
-// 小狐狸怎么站、怎么走、怎么画
 (() => {
   const { rnd, clamp } = Nest;
   const X_MIN = 12, X_MAX = 108, Y_BACK = 70, Y_FRONT = 84;
   const GRAV = 255;
 
-  // 蹦着走的每一步
+  // 步态
   const HOP = [
     [1.16, 0.84, 0.0],
     [0.92, 1.11, 2.5],
@@ -18,27 +17,54 @@
     dozy: { seq: [0, 0, 1, 2, 3, 4, 5, 5, 5, 5, 5, 5], step: 0.11, speed: 15, lift: 0.65 },
   };
 
-  // 被拎起来时的五种反应
-  const HELD_POOL = [['normal', 3], ['hug', 2], ['freeze', 1.6], ['teary', 1.4], ['doze', 1.6]];
+  // 拎起反应
+  const HELD_POOL = [['normal', 3], ['hug', 2], ['freeze', 1.6], ['teary', 1.4]];
   const HELD_CFG = {
-    normal: { poses: ['held_0', 'held_1'],        period: 0.36, shyAt: 1.5, wigF: 10.0, wigA: 0.4 },
-    hug:    { poses: ['held_hug_0', 'held_hug_1'], period: 0.50, wigF: 18.0, wigA: 0.6, glyph: 'exclaim', fx: 'sweat' },
-    freeze: { poses: ['held_freeze_0', 'held_freeze_1'], period: 0.90, wigF: 34.0, wigA: 0.3, glyph: 'dots' },
-    teary:  { poses: ['held_teary_0', 'held_teary_1'], period: 0.60, wigF: 3.2, wigA: 0.5, fx: 'tear' },
-    doze:   { poses: ['held_doze_0', 'held_doze_1'], period: 1.10, wigF: 2.2, wigA: 0.4, glyph: 'z' },
+    normal: {
+      body: 'held_0',
+      tl: [['held_0', 1.0], ['held_doze_0', 0.18], ['held_0', 0.7], ['held_2', 0.9], ['held_0', 0.5], ['held_doze_0', 0.18], ['held_0', 0.66]],
+    },
+    hug: {
+      body: 'held_hug_0',
+      tl: [['held_hug_0', 0.6], ['held_doze_0', 0.18], ['held_2', 1.0], ['held_hug_1', 0.6], ['held_doze_0', 0.18], ['held_2', 0.8], ['held_hug_0', 0.76]],
+    },
+    freeze: {
+      body: 'held_freeze_0',
+      tl: [['held_freeze_0', 1.4], ['held_freeze_1', 0.6]],
+    },
+    teary: {
+      body: 'held_teary_0',
+      tl: [['held_teary_0', 0.8], ['held_teary_1', 0.6], ['held_doze_0', 0.2], ['held_teary_1', 0.7], ['held_teary_0', 0.6], ['held_doze_0', 0.2], ['held_teary_1', 0.9]],
+    },
+    doze: {
+      body: 'held_doze_0',
+      tl: [['held_doze_0', 1.1], ['held_doze_1', 1.1]],
+    },
   };
+
+  function heldFrameAt(tl, t) {
+    const total = tl.reduce((sum, item) => sum + item[1], 0);
+    const cycle = Math.floor(t / total);
+    let u = ((t % total) + total) % total;
+    for (let i = 0; i < tl.length; i++) {
+      if (u < tl[i][1]) return { face: tl[i][0], idx: i, cycle };
+      u -= tl[i][1];
+    }
+    return { face: tl[tl.length - 1][0], idx: tl.length - 1, cycle };
+  }
 
   const HOOKS = ['init', 'tick', 'stop', 'lifted', 'pose', 'gait'];
   const parts = [];
 
   class Fox {
     constructor() {
-      this.holdY1 = 68;
+      this.holdY1 = 66;
       this.x = 62; this.y = this.floor = 80;
       this.face = 1;
       this.vx = this.vy = 0;
       this.sq = this.sqv = 0;
       this.wig = 0;
+      this.heldDy = 0;
       this.lift = 0;
       this.pose = 'sit_0';
       this.ang = 0; this.angV = 0;
@@ -47,6 +73,8 @@
       this.pinVx = 0; this.pinVy = 0;
       this.heldLast = null;
       this.heldFxT = 0;
+      this.heldStepKey = '';
+      this.heldCycleMark = -1;
       this.dizzyT = 0;
       this.spinRef = null;
       this.spinDir = null;
@@ -60,6 +88,7 @@
       this.cool = {};
       this.bursts = {};
       this.hook('init');
+      this.initRoomThemeWatch();
       this.idle(rnd(0.6, 1.4));
     }
 
@@ -72,8 +101,8 @@
 
     hook(name, ...a) { for (const p of parts) if (p[name]) p[name].apply(this, a); }
 
-    // 小狐狸平时的样子
-    setState(s) { this.state = s; this.t = 0; this.wig = 0; }
+    // 状态
+    setState(s) { this.state = s; this.t = 0; this.wig = 0; this.heldDy = 0; }
     guard(fn) { const task = this.task; return (...a) => { if (this.task === task) fn(...a); }; }
     asleep() { return this.state === 'sleep'; }
     onHighSpot() { return this.y < Y_BACK - 2; }
@@ -112,13 +141,16 @@
     }
 
     look(pose) {
+      if (this.curioReacting) return pose;
+      if (Nest.giftShows.ownsFox(this)) return pose;
+      if (Nest.cabinetShow.ownsFox(this)) return pose;
       for (const p of parts) if (p.pose) pose = p.pose.call(this, pose);
       return pose;
     }
 
     spriteKey() {
       if (this.state === 'act') return this.look(this.pose || 'sit_0');
-      if (this.state === 'sleep') return Math.floor(this.t * 0.9) % 2 === 0 ? 'sleep_0' : 'sleep_1';
+      if (this.state === 'sleep') return this.sleepPose();
       if (this.state === 'hop') {
         const hf = this.hopFrame();
         if (hf === 1) return 'walk_1';
@@ -128,11 +160,14 @@
       }
       if (this.state === 'jump') return this.pose || 'walk_1';
       if (this.state === 'fall') return 'walk_2';
-      if (this.state === 'idle' && this.blinking > 0) return this.look('sit_1');
+      if (this.state === 'idle') {
+        const ptrPose = Nest.foxPointer.poseFor(this);
+        if (ptrPose) return ptrPose;
+        if (this.blinking > 0) return this.look('sit_1');
+      }
       return this.look('sit_0');
     }
 
-    // 先看是不是在睡，再看要不要理你
     notice(key, chance, hitCool = null, missCool = null) {
       if (this.sleepBusy()) return false;
       const now = Nest.clock;
@@ -152,15 +187,17 @@
       return active;
     }
 
-    // 从高的地方下来
+    // 移动和跳跃
     ensureFloor(then) {
       if (!this.onHighSpot()) return then();
-      if (this.y < 52) {
+      const skipStump = Nest.room.isHome() || Nest.gramo.isOnStump();
+      if (this.y < 52 && !skipStump) {
         this.jumpTo(23, 61, { dur: 0.44, h: 7.5 }, this.guard(() => {
           this.jumpTo(41, 74, { dur: 0.44, h: 7.5 }, this.guard(then));
         }));
       } else {
-        this.jumpTo(41, 74, { dur: 0.44, h: 7.5 }, this.guard(then));
+        const tx = Nest.gramo.isOnStump() ? 46 : 41;
+        this.jumpTo(tx, 74, { dur: this.y < 52 ? 0.54 : 0.44, h: this.y < 52 ? 10.0 : 7.5 }, this.guard(then));
       }
     }
 
@@ -170,7 +207,6 @@
       this.jumpTo(entry.x, entry.y, { dur: 0.42, h: 7.5 }, this.guard(then));
     }
 
-    // 蹦着去一个地方
     goTo(tx, ty, then = null, gait = null, allowStump = false) {
       const go = () => {
         this.setState('hop');
@@ -211,7 +247,6 @@
       if (then) then(); else this.idle();
     }
 
-    // 跳过去，落地垫一小步
     jumpTo(tx, ty, opts = {}, then = null) {
       const { dur = 0.44, h = 8.5, pose = 'walk_1', crouch = 0.08, keepFace = false } = opts;
       this.setState('jump');
@@ -257,7 +292,7 @@
       }
     }
 
-    // 按顺序做一串动作
+    // 动作队列
     play(steps, done) {
       this.setState('act');
       this.steps = steps; this.si = -1; this.done = done;
@@ -275,6 +310,8 @@
       }
       const s = this.steps[this.si];
       this.st = 0;
+      s.x0 = this.x;
+      if (s.zeroSq) { this.sq = 0; this.sqv = 0; }
       if (s.fn) s.fn();
       if (this.state !== 'act' || this.steps[this.si] !== s) return;
       if (s.img) this.pose = s.img;
@@ -285,10 +322,19 @@
       const s = this.steps && this.steps[this.si];
       if (!s) { this.idle(); return; }
       this.st += dt;
-      if (s.vx) this.x = clamp(this.x + s.vx * dt, X_MIN, X_MAX);
+      if (s.moveX) {
+        const p = s.d > 0 ? this.st / s.d : 1;
+        const minX = !this.inHollow() && this.y < 81 ? Nest.room.BOUNDS.stumpX : X_MIN;
+        this.x = clamp(s.x0 + s.moveX * (s.linearX ? clamp(p, 0, 1) : Nest.easeIO(p)), minX, X_MAX);
+      } else if (s.vx) {
+        const minX = !this.inHollow() && this.y < 81 ? Nest.room.BOUNDS.stumpX : X_MIN;
+        this.x = clamp(this.x + s.vx * dt, minX, X_MAX);
+      }
+      if (s.onStep) s.onStep(this.st, dt);
       if (s.dy) this.lift = Math.max(0, s.dy(this.st));
       else if (this.lift > 0) this.lift = Math.max(0, this.lift - dt * 65);
-      this.wig = s.wig ? Math.round(Math.sin(this.st * 30)) * s.wig : 0;
+      if (s.wig01) this.wig = Math.floor(this.st * (s.wigF || 10)) % 2;
+      else this.wig = s.wig ? Math.round(Math.sin(this.st * 30)) * s.wig : 0;
       if (this.st >= s.d) this.next();
     }
 
@@ -303,18 +349,18 @@
       return steps;
     }
 
-    // 头上的小符号跟着头走
+    // 挂点
     heldPos() {
       const rad = (this.ang * Math.PI) / 180;
       return {
         x: this.x + Math.sin(rad) * 4.5 + this.wig,
-        y: this.y + (1 - Math.cos(rad)) * 1.5,
+        y: this.y + (1 - Math.cos(rad)) * 1.5 + (this.heldDy || 0),
       };
     }
 
     bodyAnchor() {
       if (this.state === 'held') return this.heldPos();
-      const dy = this.state === 'hop' || this.state === 'act' ? -this.liftNow() : 0;
+      const dy = (this.state === 'hop' || this.state === 'act' || this.state === 'idle') ? -this.liftNow() : 0;
       return { x: this.x + this.wig, y: this.y + dy - 10 };
     }
 
@@ -324,7 +370,7 @@
         return { x: p.x + this.face * 2, y: p.y - 6 };
       }
       if (this.state === 'sleep') return { x: this.x + this.wig + this.face * 3, y: this.y - 12 };
-      const dy = this.state === 'hop' || this.state === 'act' ? -this.liftNow() : 0;
+      const dy = (this.state === 'hop' || this.state === 'act' || this.state === 'idle') ? -this.liftNow() : 0;
       return { x: this.x + this.wig + this.face * 2, y: this.y + dy - 16 };
     }
 
@@ -333,7 +379,7 @@
         const p = this.heldPos();
         return { x: p.x, y: p.y - 5 };
       }
-      const dy = this.state === 'hop' || this.state === 'act' ? -this.liftNow() : 0;
+      const dy = (this.state === 'hop' || this.state === 'act' || this.state === 'idle') ? -this.liftNow() : 0;
       return { x: this.x + this.wig, y: this.y + dy - 15 };
     }
 
@@ -359,10 +405,32 @@
       Nest.fx.loading(() => this.head(), sec);
     }
 
-    // 被拎着的时候晃来晃去
+    initRoomThemeWatch() {
+      Nest.on('roomTheme', (theme, _auto, meta) => {
+        if (theme !== 'home') return;
+        if (this.state === 'held' || this.state === 'fall') return;
+        const onStump = Math.abs(this.y - Nest.room.BOUNDS.stumpTop.top) <= 3 && this.x <= 36;
+        if (!onStump) return;
+        const instant = !!(meta && (meta.instant || meta.auto));
+        this.interrupt();
+        if (instant) {
+          this.x = 46;
+          this.y = this.floor = 74;
+          this.idle(0.5);
+        } else {
+          this.jumpTo(46, 74, { dur: 0.44, h: 7.5 }, () => this.idle(0.4));
+        }
+      });
+    }
+
+    // 拎起
     pickUp() {
-      const sleepyLift = this.sleeping() || this.goingToBed
-        || (this.woozy && this.woozy()) || (this.dozy && this.dozy());
+      Nest.updateLetter.onFoxPickedUp();
+      Nest.shove.onFoxPickedUp();
+      Nest.cabinetShow.onFoxPickedUp();
+      if (Nest.mealShow) Nest.mealShow.onFoxPickedUp();
+      if (Nest.leafShow) Nest.leafShow.onFoxPickedUp();
+      const sleepyLift = this.sleeping() || this.goingToBed || this.woozy() || this.dozy();
       this.task++;
       this.lift = 0;
       this.jump = null;
@@ -386,6 +454,9 @@
       this.spinDist = 0;
       this.spinIdle = 0;
       this.heldFxT = 0.25;
+      this.heldStepKey = '';
+      this.heldCycleMark = -1;
+      this.heldDy = 0;
       this.heldKind = Nest.forced('heldKind', () => (sleepyLift ? 'doze' : Nest.pick(HELD_POOL)));
       Nest.fx.clear('groggy');
       if (this.dizzyT > 0.2) {
@@ -393,12 +464,10 @@
       } else {
         this.dizzyT = 0;
         Nest.fx.clear('dizzy');
-        const cfg = HELD_CFG[this.heldKind];
-        if (cfg.glyph && this.heldKind !== 'doze') this.emote(cfg.glyph);
       }
     }
 
-    // 甩太多圈就晕了
+    // 甩晕
     updateSpin(dt, hx, hy) {
       if (!this.spinRef) { this.spinRef = { x: hx, y: hy }; return; }
       const dx = hx - this.spinRef.x, dy = hy - this.spinRef.y;
@@ -466,7 +535,25 @@
       this.y = hy - 1 + this.lagY;
 
       const cfg = HELD_CFG[this.heldKind] || HELD_CFG.normal;
-      this.wig = this.dizzyT > 0 ? Math.sin(this.t * 9.0) * 0.7 : Math.sin(this.t * cfg.wigF) * cfg.wigA;
+      if (this.dizzyT > 0) {
+        this.wig = Math.sin(this.t * 9.0) * 0.7;
+        this.heldDy = 0;
+      } else if (this.heldKind === 'normal') {
+        this.wig = Math.round(Math.sin((this.t * Math.PI * 2) / 1.6) * 2);
+        this.heldDy = 0;
+      } else if (this.heldKind === 'hug') {
+        this.wig = Math.floor(this.t * 4) % 2;
+        this.heldDy = 0;
+      } else if (this.heldKind === 'freeze') {
+        this.wig = (this.t % 2.0) < 0.25 ? (Math.floor(this.t * 8) % 2) : 0;
+        this.heldDy = 0;
+      } else if (this.heldKind === 'teary') {
+        this.wig = Math.round(Math.sin((this.t * Math.PI * 2) / 2.4) * 1);
+        this.heldDy = (this.t % 2.4) > 1.2 ? 1 : 0;
+      } else {
+        this.wig = Math.round(Math.sin((this.t * Math.PI * 2) / 2.8) * 1);
+        this.heldDy = 0;
+      }
 
       if (this.heldLast) {
         const d = Math.hypot(hx - this.heldLast.x, hy - this.heldLast.y);
@@ -477,19 +564,31 @@
 
       if (this.dizzyT > 0) return;
 
-      this.heldFxT -= dt;
-      if (this.heldFxT <= 0) {
-        if (cfg.fx === 'sweat') {
-          this.emoteSweat(-5 * this.face, -2);
-          this.heldFxT = rnd(0.95, 1.45);
-        } else if (cfg.fx === 'tear') {
-          this.emoteTear(3 * this.face, 3);
-          this.heldFxT = rnd(0.70, 1.05);
-        } else if (this.heldKind === 'doze') {
+      const fr = heldFrameAt(cfg.tl, this.t);
+      const stepKey = `${fr.cycle}:${fr.idx}`;
+      if (stepKey !== this.heldStepKey) {
+        this.heldStepKey = stepKey;
+        if (this.heldKind === 'normal' && fr.face === 'held_2') this.emote('tilde', 4 * this.face, 1);
+        if (this.heldKind === 'hug' && fr.face === 'held_2') this.emote('heart', 3 * this.face, 1);
+      }
+
+      if (this.heldKind === 'freeze') {
+        const cyc = Math.floor(this.t / 2.0);
+        if (cyc !== this.heldCycleMark) {
+          this.heldCycleMark = cyc;
+          this.emote('dots', 2 * this.face, 0);
+        }
+      } else if (this.heldKind === 'teary') {
+        const cyc = Math.floor(this.t / 1.6);
+        if (cyc !== this.heldCycleMark) {
+          this.heldCycleMark = cyc;
+          this.emoteTear(3 * this.face, 2);
+        }
+      } else if (this.heldKind === 'doze') {
+        this.heldFxT -= dt;
+        if (this.heldFxT <= 0) {
           this.emote('z', this.face, 0);
           this.heldFxT = rnd(1.5, 2.2);
-        } else {
-          this.heldFxT = 9;
         }
       }
     }
@@ -498,7 +597,7 @@
       const rad = (this.ang * Math.PI) / 180;
       this.setState('fall');
       this.x = clamp(x + Math.sin(rad) * 5, X_MIN, X_MAX);
-      this.y = yTop + 11.5;
+      this.y = yTop + 13.5;
       const minY = this.x < Nest.room.BOUNDS.stumpX + 3 ? 82 : 76;
       this.floor = clamp(Math.max(this.floor < Y_BACK ? 80 : this.floor, Math.round(this.y)), minY, Y_FRONT);
       this.vx = clamp(vx * 0.55 + this.angV * 0.16, -125, 125);
@@ -514,7 +613,7 @@
       const ax = this.state === 'held' ? this.heldPos().x : this.x;
       const minY = ax < Nest.room.BOUNDS.stumpX + 3 ? 82 : 76;
       const prev = this.floor < Y_BACK ? 80 : this.floor;
-      const base = this.state === 'held' ? Math.max(prev, Math.round(this.y + 12.5)) : prev;
+      const base = this.state === 'held' ? Math.max(prev, Math.round(this.y + 14)) : prev;
       return clamp(base, minY, Y_FRONT);
     }
 
@@ -549,7 +648,7 @@
       }
       this.vx = this.vy = 0;
       if (this.dizzyT > 0.15) {
-        if (this.consumeWakeLand) this.consumeWakeLand(true);
+        this.consumeWakeLand(true);
         const d = clamp(this.dizzyT, 1.0, 2.0);
         this.makeDizzy(d + 0.15);
         return this.play([
@@ -557,7 +656,7 @@
           ...this.settleSteps(),
         ], () => { this.dizzyT = 0; });
       }
-      if (this.onLanded && this.onLanded(this.hardest)) return;
+      if (this.onLanded(this.hardest)) return;
       if (this.hardest > 145) {
         return this.play([
           { img: 'shock_1', d: 1.1, wig: 0.5, fn: () => this.makeDizzy(1.5) },
@@ -567,7 +666,6 @@
       this.play(this.settleSteps());
     }
 
-    // 落地抖抖毛，理一理围巾
     settleSteps() {
       return [
         { img: 'settle_0', d: 0.16, wig: 0.8, fn: () => Nest.fx.fur(this.x, this.y - 8, 3) },
@@ -579,11 +677,11 @@
       ];
     }
 
-    // 每一帧动一下
+    // 帧更新
     update(dt) {
       this.updateSquash(dt);
       if (this.dizzyT > 0 && this.state !== 'fall') this.dizzyT = Math.max(0, this.dizzyT - dt);
-      if (!['act', 'jump'].includes(this.state) && this.lift > 0) this.lift = Math.max(0, this.lift - dt * 65);
+      if (!['act', 'jump'].includes(this.state) && !(this.state === 'idle' && Nest.foxPointer.isActive()) && this.lift > 0) this.lift = Math.max(0, this.lift - dt * 65);
       this.hook('tick', dt);
 
       const at = this.state === 'held' ? { x: this.heldPos().x, y: this.y + 8 } : { x: this.x, y: this.y };
@@ -614,7 +712,7 @@
     updateSquash(dt) {
       if (this.state === 'held') return;
       if (this.state === 'sleep') {
-        this.sq = Math.sin(this.t * 2.1) * 0.055;
+        this.sq = 0;
         this.sqv = 0;
         return;
       }
@@ -633,6 +731,7 @@
 
     hit(px, py) {
       if (this.state === 'held') return false;
+      if (Nest.eggs.isPlaying() || (Nest.updateLetter.ownsFox() && !Nest.updateLetter.canGrabFox()) || Nest.stickShow.isActive()) return false;
       if (Nest.room.curt === 'closed' && this.onWinSill()) return false;
       const b = this.box();
       return px >= b.x0 - 1 && px <= b.x1 + 1 && py >= b.y0 - 1 && py <= b.y1 + 1;
@@ -640,10 +739,9 @@
 
     center() { const b = this.box(); return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }; }
 
-    drawSprite(ctx, poseKey, ax, ay, oyFrac, sx, sy, flip) {
-      const raw = Nest.img[`fox_${poseKey}`];
+    drawRawSprite(ctx, raw, ax, ay, oyFrac, sx, sy, flip) {
       if (!raw) return;
-      const base = Nest.scarf ? Nest.scarf.recolor(raw) : raw;
+      const base = Nest.scarf.recolor(raw);
       const w = raw.width, h = raw.height;
       const dw = Math.max(w - 2, Math.round(w * sx));
       const dh = Math.max(h - 3, Math.round(h * sy));
@@ -681,17 +779,22 @@
       ctx.restore();
     }
 
+    drawSprite(ctx, poseKey, ax, ay, oyFrac, sx, sy, flip) {
+      this.drawRawSprite(ctx, Nest.img[`fox_${poseKey}`], ax, ay, oyFrac, sx, sy, flip);
+    }
+
     drawHeldBody(ctx) {
       const cfg = HELD_CFG[this.heldKind] || HELD_CFG.normal;
-      let pose = this.dizzyT > 0
+      const face = this.dizzyT > 0
         ? (Math.floor(this.t / 0.28) % 2 === 0 ? 'held_freeze_0' : 'held_freeze_1')
-        : cfg.poses[Math.floor(this.t / cfg.period) % cfg.poses.length];
-      if (this.dizzyT <= 0 && this.heldKind === 'normal' && this.t > cfg.shyAt) pose = 'held_2';
+        : heldFrameAt(cfg.tl, this.t).face;
+      const body = this.dizzyT > 0 ? 'held_freeze_0' : cfg.body;
+      const raw = Nest.sprite.mixHeld(face, body);
       const sq = clamp(this.sq, -0.22, 0.20);
-      const sx = (1 + sq * 0.62) * 0.96;
-      const sy = (1 - sq * 0.72) * 1.04;
+      const sx = 1 + sq * 0.58;
+      const sy = 1 - sq * 0.66;
       const p = this.heldPos();
-      this.drawSprite(ctx, pose, p.x, p.y, 0.22, sx, sy, this.face < 0);
+      this.drawRawSprite(ctx, raw, p.x, p.y, 0.22, sx, sy, this.face < 0);
     }
 
     shadowGround() {
@@ -704,7 +807,7 @@
       if (this.state === 'held') {
         const p = this.heldPos();
         const ground = this.landFloor();
-        const up = Math.max(0, ground - (this.y + 13));
+        const up = Math.max(0, ground - (this.y + 14));
         Nest.light.drawShadow(ctx, Math.round(p.x - this.wig) - 4, ground, 8, Math.max(0.06, 0.24 - up / 80));
         return;
       }
@@ -727,7 +830,7 @@
         const st = Math.min(0.18, Math.abs(this.vy) / 1100);
         sx -= st * 0.5; sy += st;
       }
-      const dy = this.state === 'hop' || this.state === 'act' ? -this.liftNow() : 0;
+      const dy = (this.state === 'hop' || this.state === 'act' || this.state === 'idle') ? -this.liftNow() : 0;
       this.drawSprite(ctx, this.spriteKey(), this.x + this.wig, this.y + dy, 1.0, sx, sy, this.face < 0);
     }
 

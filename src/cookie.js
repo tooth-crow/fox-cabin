@@ -1,4 +1,3 @@
-// 曲奇掉下来、滚开、喂给小狐狸
 (() => {
   const { clamp, rnd } = Nest;
   const P = Nest.prop;
@@ -15,6 +14,8 @@
 
   const clampX = (x) => clamp(x, B.wallL + 1, B.wallR - 2);
   const onSurfX = (x, s) => x >= s.x0 + 1 && x <= s.x1 - 1;
+  const pieceSprite = (kind) => (kind === 'lemoncake' ? 'cake_one' : kind === 'pudding' ? 'pudding_one' : 'cookie_one');
+  const normKind = (k) => (k === 'lemoncake' || k === 'pudding' ? k : 'cookie');
 
   function landingY(x, y) {
     for (const s of P.surfaces(false)) {
@@ -24,29 +25,28 @@
     return Math.min(B.floorMax - 1, P.floorAt(x, y, 1.5));
   }
 
-  function create(x, y, vx = 0, vy = 0, rest = false) {
+  function create(x, y, vx = 0, vy = 0, rest = false, kind = 'cookie') {
     const cx = clampX(x);
     const cy = rest ? clamp(y, B.shelf.top - 1, B.floorMax - 1) : y;
     const c = P.create('cookie', 3, 3, cx, cy, {
+      kind: normKind(kind),
       vx, vy, rest, state: rest ? 'rest' : 'fall', at: landingY(cx, cy), fade: 1, fading: false, nudges: 0,
     });
     c.center = function center() { return { x: this.x, y: this.y }; };
     return c;
   }
 
-  // 落下去的地方有没有别的曲奇
+  // 防重叠
   function findOverlap(c, tx, ty) {
     return floor.find((o) => o !== c && o.rest && !o.fading
       && Math.abs(o.x - tx) < 3.4 && Math.abs(o.y - ty) < 2.2) || null;
   }
 
-  // 掉下来的时候有没有撞到曲奇
   function findHit(c) {
     return floor.find((o) => o !== c && o.rest && !o.fading
       && Math.abs(o.x - c.x) < 3.4 && c.y >= o.y - 2.4 && c.y <= o.y + 1.4) || null;
   }
 
-  // 在同一层找最近的空地
   function findFreeX(c, tx, ty, minX, maxX) {
     for (let step = 1; step <= 8; step++) {
       for (const dir of [1, -1]) {
@@ -57,7 +57,6 @@
     return clamp(tx, minX, maxX);
   }
 
-  // 往空的那边弹开
   function pickDeflectDir(c, o, minX, maxX) {
     if (Math.abs(c.x - o.x) >= 0.4) {
       const d = Math.sign(c.x - o.x);
@@ -72,8 +71,9 @@
     return rightRoom >= leftRoom ? 1 : -1;
   }
 
-  function add(x, y, vx = 0, vy = 0, rest = false) {
-    const c = create(x, y, vx, vy, rest);
+  function add(x, y, vx = 0, vy = 0, rest = false, kind = 'cookie', extra = null) {
+    const c = create(x, y, vx, vy, rest, kind);
+    if (extra && extra.outlined) c.outlined = true;
     floor.push(c);
     const active = floor.filter((k) => !k.fading);
     if (active.length > MAX_FLOOR) {
@@ -83,7 +83,7 @@
     return c;
   }
 
-  // 把上次地上的曲奇摆回去
+  // 存档
   function loadSaved(savedFloor) {
     for (const entry of (Array.isArray(savedFloor) ? savedFloor : []).slice(-MAX_FLOOR)) {
       if (!Array.isArray(entry) || !Number.isFinite(+entry[0]) || !Number.isFinite(+entry[1])) continue;
@@ -91,7 +91,8 @@
       const elev = P.surfaceYAt(cx0, y + 1, true);
       const cx = elev === B.winSill.top ? clamp(cx0, B.winSill.x0 + 1, B.winSill.x1 - 1) : cx0;
       const cy = elev != null ? elev - 1 : clamp(y, P.floorMinAt(cx, 1.5), B.floorMax - 1);
-      const c = create(cx, cy, 0, 0, true);
+      const c = create(cx, cy, 0, 0, true, entry[2]);
+      if (entry[3]) c.outlined = true;
       if (findOverlap(c, c.x, c.y)) {
         const minX = elev === B.winSill.top ? B.winSill.x0 + 1 : B.wallL + 1;
         const maxX = elev === B.winSill.top ? B.winSill.x1 - 1 : B.wallR - 2;
@@ -102,7 +103,9 @@
   }
 
   function serialize() {
-    return floor.filter((c) => c.rest && !c.fading).map((c) => [Math.round(c.x), Math.round(c.y)]);
+    return floor.filter((c) => c.rest && !c.fading).map((c) => (
+      c.outlined ? [Math.round(c.x), Math.round(c.y), c.kind || 'cookie', 1] : [Math.round(c.x), Math.round(c.y), c.kind || 'cookie']
+    ));
   }
 
   function floorCookie() {
@@ -125,9 +128,11 @@
 
   function release(x, y) {
     if (!carry) return false;
+    const picked = carry;
     carry = null;
-    if (feedAt(x, y)) return true;
-    add(clampX(x), clamp(y, B.ceil, B.floorMax - 1), 0, 6, false);
+    const kind = normKind(picked.kind);
+    if (feedAt(x, y, kind)) return true;
+    add(clampX(x), clamp(y, B.ceil, B.floorMax - 1), 0, 6, false, kind);
     return true;
   }
 
@@ -135,7 +140,7 @@
     if (!carry) return;
     const from = carry;
     carry = null;
-    add(clampX(from.x), clamp(from.y, B.ceil, B.floorMax - 1), 0, 6, false);
+    add(clampX(from.x), clamp(from.y, B.ceil, B.floorMax - 1), 0, 6, false, normKind(from.kind));
   }
 
   function handles() {
@@ -158,7 +163,7 @@
           P.still(c);
           c.x = clampX(x);
           c.y = clamp(y, B.ceil, B.floorMax - 1);
-          if (feedAt(x, y)) {
+          if (feedAt(x, y, normKind(c.kind))) {
             const idx = floor.indexOf(c);
             if (idx >= 0) floor.splice(idx, 1);
             onSave();
@@ -190,16 +195,16 @@
     carry.x += (hand.x - carry.x) * k;
     carry.y += (hand.y - carry.y) * k;
     const G = Nest.gifts;
-    if (G && G.hitsBody && G.hitsBody(carry.x, carry.y)) {
+    if (G.hitsBody(carry.x, carry.y)) {
       const picked = takeCarry();
       ghostHover = 0;
-      if (picked) G.feedCookie(picked.x, picked.y);
-    } else if (G && G.canFeed && G.canFeed(carry.x, carry.y)) {
+      if (picked) G.feedCookie(picked.x, picked.y, picked.kind);
+    } else if (G.canFeed(carry.x, carry.y)) {
       ghostHover += dt;
       if (ghostHover >= 0.24) {
         const picked = takeCarry();
         ghostHover = 0;
-        if (picked) G.feedCookie(picked.x, picked.y);
+        if (picked) G.feedCookie(picked.x, picked.y, picked.kind);
       }
     } else {
       ghostHover = 0;
@@ -229,8 +234,7 @@
           P.follow(c, hand.x, hand.y, dt);
           c.x = hand.x;
           c.y = hand.y;
-          // 碰到小幽灵就喂它
-          if (G && G.hitsBody && G.hitsBody(c.x, c.y) && G.feedCookie(c.x, c.y)) {
+          if (G.hitsBody(c.x, c.y) && G.feedCookie(c.x, c.y, c.kind)) {
             floor.splice(i, 1);
             hand.holding = null;
             hand.trail.length = 0;
@@ -250,7 +254,7 @@
       c.y += c.vy * dt;
       if (c.x < B.wallL + 1 || c.x > B.wallR - 2) { c.x = clampX(c.x); c.vx = -c.vx * 0.45; }
       if (c.y < B.ceil && c.vy < 0) { c.y = B.ceil; c.vy = -c.vy * 0.45; }
-      if (G && G.hitsBody && G.hitsBody(c.x, c.y, 2.0) && G.feedCookie(c.x, c.y)) {
+      if (G.hitsBody(c.x, c.y, 2.0) && G.feedCookie(c.x, c.y, c.kind)) {
         floor.splice(i, 1);
         onSave();
         continue;
@@ -266,7 +270,6 @@
       const floorTarget = Math.min(B.floorMax - 1, P.floorAt(c.x, c.at, 1.5));
       const targetY = surf != null ? surf.top - 1 : (onRug ? RUG.y - 1 : floorTarget);
 
-      // 砸到下面的曲奇就往旁边弹
       if (c.vy > 0) {
         const hitCookie = findHit(c);
         if (hitCookie && (c.nudges || 0) < 3) {
@@ -336,7 +339,10 @@
         y: c.state === 'held' ? 999 : c.rest ? c.y + 1.05 : 998,
         behindCurtain: behind,
         draw: (ctx) => {
-          Nest.light.draw(ctx, Nest.img.cookie_one, Math.round(c.x + c.ox) - 1, Math.round(c.y + c.oy) - 1, 1, Math.max(0, c.fade));
+          const useO = c.outlined && c.kind === 'cookie' && Nest.img.cookie_one_o;
+          const im = useO ? Nest.img.cookie_one_o : Nest.img[pieceSprite(c.kind)];
+          const off = useO ? 2 : 1;
+          Nest.light.draw(ctx, im, Math.round(c.x + c.ox) - off, Math.round(c.y + c.oy) - off, 1, Math.max(0, c.fade));
         },
       });
     }
@@ -345,12 +351,41 @@
 
   function drawCarry(ctx) {
     if (carry) {
-      Nest.light.draw(ctx, Nest.img.cookie_one, Math.round(carry.x) - 1, Math.round(carry.y) - 1);
+      const im = Nest.img[pieceSprite(carry.kind)];
+      Nest.light.draw(ctx, im, Math.round(carry.x) - 1, Math.round(carry.y) - 1);
     }
   }
 
+  // 换屋落地
+  Nest.on('roomTheme', (theme, _auto, meta) => {
+    if (theme !== 'home') return;
+    const instant = !!(meta && (meta.instant || meta.auto));
+    const st = B.stumpTop;
+    let changed = false;
+    for (const c of floor) {
+      if (!c.rest || c.fading) continue;
+      if (c.x >= st.x0 - 3 && c.x <= st.x1 + 3 && Math.abs((c.y + 1) - st.top) <= 2) {
+        changed = true;
+        if (instant) {
+          c.x = clampX(44 + rnd(-3, 8));
+          c.y = B.floorMax - 1;
+          c.at = c.y;
+          if (findOverlap(c, c.x, c.y)) c.x = findFreeX(c, c.x, c.y, B.wallL + 1, B.wallR - 2);
+        } else {
+          c.rest = false;
+          c.state = 'fall';
+          c.vx = rnd(14, 26);
+          c.vy = -18;
+          c.at = B.floorMax - 1;
+        }
+      }
+    }
+    if (changed) onSave();
+  });
+
   Nest.cookie = {
     floor,
+    pieceSprite,
     getCarry: () => carry,
     setCarry: (v) => { carry = v; },
     getFeedAt: () => feedAt,

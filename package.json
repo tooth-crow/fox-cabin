@@ -1,9 +1,9 @@
 {
   "name": "fox-cabin",
   "productName": "Fox Cabin",
-  "version": "0.1.1",
+  "version": "0.1.17",
   "author": "Fox Cabin",
-  "description": "住在圣诞小木屋里的小狐狸",
+  "description": "住在小木屋里的小狐狸",
   "main": "main.js",
   "private": true,
   "scripts": {

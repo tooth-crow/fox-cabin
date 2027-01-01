@@ -9,39 +9,192 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="stage">
-    <canvas id="room" width="120" height="90"></canvas>
-    <div id="menu" hidden>
-      <button id="mPin">置顶</button>
-      <button id="mAuto">自启</button>
-      <button id="mUpdate">更新</button>
-      <button id="mLog">记录</button>
-      <button id="mQuit">退出</button>
-    </div>
-    <div id="note" hidden></div>
-    <div id="log" hidden>
-      <div id="logList"></div>
-      <div id="logBar">
-        <button id="logPrev">上一页</button>
-        <button id="logNext">下一页</button>
-        <button id="logCopy">复制</button>
-        <button id="logClear">清空</button>
-        <button id="logClose">收起</button>
+  <div id="shell">
+    <div id="barWrap">
+      <div id="bar">
+        <div id="barTop">
+          <button id="bHealth" class="barBtn" aria-label="小狐狸状态"><img src="assets/ui_health.png" alt="" draggable="false"></button>
+          <button id="bWardrobe" class="barBtn" aria-label="物品图鉴"><img src="assets/ui_wardrobe.png" alt="" draggable="false"></button>
+          <button id="bScene" class="barBtn" aria-label="屋子图鉴"><img src="assets/ui_scene.png" alt="" draggable="false"></button>
+          <button id="bEgg" class="barBtn" aria-label="节日彩蛋"><img src="assets/ui_egg.png" alt="" draggable="false"></button>
+          <button id="bLog" class="barBtn" aria-label="运行日志"><img src="assets/ui_log.png" alt="" draggable="false"></button>
+          <button id="bManage" class="barBtn" aria-label="小屋设置"><img src="assets/ui_manage.png" alt="" draggable="false"></button>
+        </div>
+        <button id="bFold" class="barFold" aria-label="收起工具栏"><img src="assets/ui_arrow.png" alt="" draggable="false"></button>
       </div>
+    </div>
+    <div id="stage">
+      <canvas id="room" width="120" height="90"></canvas>
+      <div id="health" class="panel" hidden>
+        <div id="hHeadRow" class="cfgRow">
+          <span class="botStatus">状态</span>
+          <span id="hSummary" class="bpTag gold">今天很好</span>
+        </div>
+        <div class="hList">
+          <div id="hCardFox" class="hCard">
+            <div class="hAvatar"><canvas id="hAvFox" width="22" height="22"></canvas></div>
+            <div class="hInfo">
+              <div class="hTop">
+                <span class="hName">小狐狸</span>
+                <span id="hFoxTag" class="bpTag gold">开心</span>
+              </div>
+              <div class="hRow">
+                <span class="hLab">饱食</span>
+                <div class="hBar"><div id="hFoxFeedBar" class="hFill"></div></div>
+                <span id="hFoxFeedNum" class="hNum">84</span>
+              </div>
+              <div class="hRow">
+                <span class="hLab">清醒</span>
+                <div class="hBar"><div id="hFoxWakeBar" class="hFill sky"></div></div>
+                <span id="hFoxWakeNum" class="hNum sky">90</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="wardrobe" class="panel" hidden>
+        <div id="wHeadRow" class="cfgRow">
+          <span id="wTitle" class="botStatus">物品图鉴</span>
+          <div id="wTabs" class="wTabs"></div>
+        </div>
+        <div class="wBody">
+          <div id="wStageBox" class="wStageBox">
+            <canvas id="wStage" width="46" height="31"></canvas>
+          </div>
+          <div id="wRight" class="wRight">
+            <div id="wGrid" class="wGrid"></div>
+            <div class="wPager">
+              <button id="wPrev" type="button" aria-label="上一页"><i></i></button>
+              <span id="wPage" class="pageNum">1 / 1</span>
+              <button id="wNext" type="button" aria-label="下一页"><i></i></button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="scene" class="panel" hidden>
+        <div id="sHeadRow" class="cfgRow">
+          <span class="botStatus">屋子图鉴</span>
+          <button id="sAuto" type="button" class="sAutoBtn"><span>自动</span><i></i></button>
+        </div>
+        <div id="sGrid" class="sGrid"></div>
+        <div class="sBar wPager">
+          <button id="sPrev" type="button" aria-label="上一页"><i></i></button>
+          <span id="sPage" class="pageNum">第 1 页</span>
+          <button id="sNext" type="button" aria-label="下一页"><i></i></button>
+        </div>
+      </div>
+      <div id="egg" class="panel" hidden>
+        <div id="eHeadRow" class="cfgRow">
+          <span class="botStatus">节日彩蛋</span>
+          <span id="eCount" class="bpTag dim">收藏 0/1</span>
+        </div>
+        <div class="eBody">
+          <div class="eViewBox">
+            <canvas id="ePreview" width="54" height="70"></canvas>
+          </div>
+          <div class="eCard">
+            <div class="eTop">
+              <span id="eTitle" class="eTitle locked">还没解锁</span>
+              <img id="eIcon" src="assets/ui_egg_locked.png" alt="" draggable="false">
+            </div>
+            <div id="eDate" class="eDate">12 月 31 日 零点</div>
+            <div class="eRule"></div>
+            <div id="eDesc" class="eDesc locked">到日子会自动播放，也可以提前看。</div>
+            <button id="ePlay">现在看</button>
+          </div>
+        </div>
+        <div class="ePager wPager">
+          <button id="ePrev" type="button" aria-label="上一页"><i></i></button>
+          <span id="ePage" class="pageNum">第 1 页</span>
+          <button id="eNext" type="button" aria-label="下一页"><i></i></button>
+        </div>
+      </div>
+      <div id="manage" class="panel" hidden>
+        <div id="mHeadRow" class="cfgRow">
+          <span id="mHead" class="botStatus">Fox Cabin</span>
+          <span id="mVer" class="bpTag dim">v0.1.14</span>
+        </div>
+        <div class="tileGrid">
+          <button id="pPin" class="botTile hasIcon">
+            <img class="btIcon" src="assets/ui_pin.png" alt="" draggable="false">
+            <span class="btText">
+              <span id="pPinT" class="btTitle">窗口置顶</span>
+              <span id="pPinS" class="btSub">已开 浮在最上层</span>
+            </span>
+          </button>
+          <button id="pAuto" class="botTile hasIcon">
+            <img class="btIcon" src="assets/ui_autostart.png" alt="" draggable="false">
+            <span class="btText">
+              <span id="pAutoT" class="btTitle">开机自启</span>
+              <span id="pAutoS" class="btSub">已开 随电脑启动</span>
+            </span>
+          </button>
+        </div>
+        <div class="panelBar">
+          <button id="pUpdate">检查更新</button>
+          <button id="pQuit">退出小屋</button>
+        </div>
+      </div>
+      <div id="log" class="panel" hidden>
+        <div id="logHeadRow" class="cfgRow">
+          <span class="botStatus">运行日志</span>
+          <span id="logCount" class="bpTag dim">没有出错</span>
+        </div>
+        <div id="logList"></div>
+        <div class="panelBar">
+          <button id="logPrev">上页</button>
+          <button id="logNext">下页</button>
+          <button id="logCopy">复制</button>
+          <button id="logClear">清空</button>
+        </div>
+      </div>
+      <div id="tip" hidden></div>
+      <div id="note" hidden></div>
     </div>
   </div>
   <script src="src/core.js"></script>
+  <script src="src/release_notes.js"></script>
   <script src="src/sky.js"></script>
   <script src="src/room.js"></script>
+  <script src="src/notes.js"></script>
   <script src="src/render.js"></script>
+  <script src="src/curio.js"></script>
   <script src="src/props.js"></script>
+  <script src="src/toys.js"></script>
+  <script src="src/plants.js"></script>
   <script src="src/cookie.js"></script>
   <script src="src/food.js"></script>
   <script src="src/gifts.js"></script>
+  <script src="src/gift_shows_data.js"></script>
+  <script src="src/gift_shows.js"></script>
+  <script src="src/feed.js"></script>
   <script src="src/fox.js"></script>
   <script src="src/fox_acts.js"></script>
   <script src="src/fox_life.js"></script>
-  <script src="src/fox_interact.js"></script>
+  <script src="src/fox_eat.js"></script>
+  <script src="src/fox_play.js"></script>
+  <script src="src/shove.js"></script>
+  <script src="src/cabinet_show.js"></script>
+  <script src="src/cat_find.js"></script>
+  <script src="src/fox_pointer.js"></script>
+  <script src="src/ui_shell.js"></script>
+  <script src="src/ui_manage.js"></script>
+  <script src="src/ui_health.js"></script>
+  <script src="src/wardrobe_shows.js"></script>
+  <script src="src/wardrobe_stage.js"></script>
+  <script src="src/ui_wardrobe.js"></script>
+  <script src="src/ui_scene.js"></script>
+  <script src="src/egg_newyear.js"></script>
+  <script src="src/eggs.js"></script>
+  <script src="src/letter_scripts.js"></script>
+  <script src="src/letter_render.js"></script>
+  <script src="src/update_letter.js"></script>
+  <script src="src/meal_fx.js"></script>
+  <script src="src/meal_cry.js"></script>
+  <script src="src/meal_ghost.js"></script>
+  <script src="src/meal_react.js"></script>
+  <script src="src/meal_show.js"></script>
+  <script src="src/leaf_show.js"></script>
   <script src="src/app.js"></script>
 </body>
 </html>
